@@ -1,0 +1,14 @@
+# Supabase local/dev config — used by Supabase CLI for deploy
+project_id = "hhtjeellmolekjxyfqku"
+
+[functions.verify-payment]
+verify_jwt = false
+entrypoint = './functions/verify-payment/index.js'
+
+[functions.unlock-contact]
+verify_jwt = false
+entrypoint = './functions/unlock-contact/index.js'
+
+[functions.get-breeder-location]
+verify_jwt = false
+entrypoint = './functions/get-breeder-location/index.js'

@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GetPet — Admin Dashboard</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #080a09;
+      --bg2:      #0f1210;
+      --surface:  #1d221d;
+      --border:   rgba(255,255,255,0.07);
+      --text:     #eef2ee;
+      --muted:    #7a8a7a;
+      --faint:    #2e382e;
+      --green:    #72e85c;
+      --gold:     #c8a84a;
+      --blue:     #1877f2;
+      --red:      #e24b4b;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      min-height: 100vh;
+    }
+
+    /* ── LOGIN ────────────────────────────────── */
+    #login-screen {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .login-card {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 48px 40px;
+      width: 100%;
+      max-width: 420px;
+      text-align: center;
+    }
+    .login-logo {
+      width: 72px; height: 72px;
+      border-radius: 22px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 34px;
+      margin: 0 auto 20px;
+    }
+    .login-title  { font-size: 26px; font-weight: 700; margin-bottom: 6px; }
+    .login-sub    { color: var(--muted); font-size: 14px; margin-bottom: 36px; }
+    .login-label  { display: block; text-align: left; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+    .login-input  {
+      width: 100%; background: var(--bg); border: 1px solid rgba(255,255,255,0.10);
+      border-radius: 12px; padding: 14px 16px;
+      color: var(--text); font-size: 15px; outline: none;
+      margin-bottom: 24px;
+      transition: border-color 0.2s;
+    }
+    .login-input:focus { border-color: var(--blue); }
+    .login-btn {
+      width: 100%; background: var(--blue);
+      border: none; border-radius: 12px;
+      padding: 15px; color: #fff;
+      font-size: 15px; font-weight: 700;
+      cursor: pointer; transition: opacity 0.2s;
+    }
+    .login-btn:hover   { opacity: 0.88; }
+    .login-btn:disabled { background: var(--faint); cursor: not-allowed; opacity: 1; }
+    .login-error { color: var(--red); font-size: 13px; margin-top: 12px; min-height: 18px; }
+    .login-note  { color: var(--faint); font-size: 11px; margin-top: 24px; }
+
+    /* ── DASHBOARD ────────────────────────────── */
+    #dashboard { display: none; }
+
+    .top-bar {
+      display: flex; align-items: center; gap: 16px;
+      padding: 16px 28px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg2);
+      position: sticky; top: 0; z-index: 10;
+    }
+    .top-bar-logo { font-size: 22px; }
+    .top-bar-title { font-size: 17px; font-weight: 700; flex: 1; }
+    .top-bar-badge {
+      background: rgba(24,119,242,0.12);
+      border: 1px solid rgba(24,119,242,0.3);
+      border-radius: 8px; padding: 5px 12px;
+      color: var(--blue); font-size: 12px; font-weight: 700;
+    }
+    .logout-btn {
+      background: none; border: 1px solid rgba(226,75,75,0.3);
+      border-radius: 8px; padding: 6px 14px;
+      color: var(--red); font-size: 12px; font-weight: 600;
+      cursor: pointer;
+    }
+    .logout-btn:hover { background: rgba(226,75,75,0.06); }
+
+    .tabs {
+      display: flex; gap: 10px;
+      padding: 16px 28px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab {
+      padding: 8px 22px; border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg2); color: var(--muted);
+      font-size: 13px; font-weight: 500;
+      cursor: pointer; transition: all 0.15s;
+    }
+    .tab:hover  { border-color: rgba(255,255,255,0.15); color: var(--text); }
+    .tab.active { background: rgba(24,119,242,0.12); border-color: var(--blue); color: var(--blue); font-weight: 700; }
+
+    .content { padding: 24px 28px; max-width: 1100px; }
+
+    .stats-row { display: flex; gap: 14px; margin-bottom: 24px; flex-wrap: wrap; }
+    .stat-card {
+      flex: 1; min-width: 140px;
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: 16px; padding: 18px 20px;
+    }
+    .stat-val  { font-size: 28px; font-weight: 700; color: var(--blue); margin-bottom: 4px; }
+    .stat-lbl  { font-size: 12px; color: var(--muted); }
+
+    .section-label {
+      font-size: 11px; font-weight: 700; letter-spacing: 1.5px;
+      color: var(--muted); margin-bottom: 14px;
+    }
+
+    /* Breeder cards */
+    .request-card {
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: 18px; margin-bottom: 14px; overflow: hidden;
+    }
+    .card-header {
+      display: flex; align-items: center; gap: 14px;
+      padding: 16px 20px; cursor: pointer;
+      transition: background 0.15s;
+    }
+    .card-header:hover { background: rgba(255,255,255,0.02); }
+    .breeder-avatar {
+      width: 48px; height: 48px; border-radius: 50%;
+      background: var(--surface);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 22px; flex-shrink: 0;
+    }
+    .breeder-info { flex: 1; }
+    .breeder-name { font-size: 15px; font-weight: 700; margin-bottom: 3px; }
+    .breeder-meta { font-size: 12px; color: var(--muted); }
+    .breeder-date { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .status-badge {
+      padding: 4px 10px; border-radius: 8px; font-size: 11px; font-weight: 700;
+      border: 1px solid;
+    }
+    .status-pending  { background: rgba(200,168,74,0.12); border-color: rgba(200,168,74,0.3); color: var(--gold); }
+    .status-approved { background: rgba(114,232,92,0.10); border-color: rgba(114,232,92,0.3); color: var(--green); }
+    .status-rejected { background: rgba(226,75,75,0.08); border-color: rgba(226,75,75,0.25); color: var(--red); }
+    .expand-arrow { color: var(--muted); font-size: 13px; margin-left: 10px; transition: transform 0.2s; }
+    .expand-arrow.open { transform: rotate(180deg); }
+
+    .card-body {
+      border-top: 1px solid var(--border);
+      padding: 18px 20px;
+      display: none;
+    }
+    .card-body.open { display: block; }
+    .docs-label { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; color: var(--muted); margin-bottom: 12px; }
+    .docs-grid  { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+    .doc-thumb  {
+      width: 130px; height: 95px; border-radius: 10px; overflow: hidden;
+      position: relative; cursor: pointer;
+      border: 1px solid var(--border);
+    }
+    .doc-thumb img     { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .doc-thumb-overlay {
+      position: absolute; bottom: 0; left: 0; right: 0;
+      background: rgba(0,0,0,0.55); padding: 5px;
+      font-size: 10px; color: #eee; text-align: center;
+    }
+    .doc-num {
+      position: absolute; top: 5px; left: 5px;
+      width: 18px; height: 18px; border-radius: 50%;
+      background: rgba(0,0,0,0.65);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 9px; font-weight: 700; color: #eee;
+    }
+    .action-row  { display: flex; gap: 12px; }
+    .reject-btn  {
+      flex: 1; padding: 12px; border-radius: 12px;
+      border: 1px solid rgba(226,75,75,0.3);
+      background: rgba(226,75,75,0.06);
+      color: var(--red); font-size: 14px; font-weight: 700;
+      cursor: pointer; transition: background 0.15s;
+    }
+    .reject-btn:hover   { background: rgba(226,75,75,0.12); }
+    .approve-btn {
+      flex: 2; padding: 12px; border-radius: 12px;
+      background: var(--blue); border: none;
+      color: #fff; font-size: 14px; font-weight: 700;
+      cursor: pointer; transition: opacity 0.15s;
+    }
+    .approve-btn:hover { opacity: 0.88; }
+    .reviewed-at { font-size: 12px; margin-top: 6px; color: var(--green); }
+    .reviewed-at.rejected { color: var(--red); }
+
+    .empty-state {
+      text-align: center; padding: 60px 20px; color: var(--muted);
+    }
+    .empty-state .icon { font-size: 48px; margin-bottom: 14px; }
+    .empty-state p { font-size: 16px; }
+
+    .spinner {
+      display: flex; align-items: center; justify-content: center;
+      padding: 60px;
+    }
+    .spinner::after {
+      content: '';
+      width: 36px; height: 36px;
+      border: 3px solid var(--surface);
+      border-top-color: var(--blue);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .toast {
+      position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px 22px;
+      color: var(--text); font-size: 14px; font-weight: 500;
+      box-shadow: 0 8px 30px rgba(0,0,0,0.4);
+      z-index: 100; opacity: 0; transition: opacity 0.25s;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; }
+    .toast.success { border-color: rgba(114,232,92,0.4); color: var(--green); }
+    .toast.error   { border-color: rgba(226,75,75,0.4); color: var(--red); }
+
+    @media (max-width: 600px) {
+      .top-bar, .tabs, .content { padding-left: 16px; padding-right: 16px; }
+      .docs-grid { gap: 8px; }
+      .doc-thumb { width: 100px; height: 75px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── LOGIN ──────────────────────────────────── -->
+<div id="login-screen">
+  <div class="login-card">
+    <div class="login-logo">🛡️</div>
+    <h1 class="login-title">Admin Dashboard</h1>
+    <p class="login-sub">GetPet Verification Panel</p>
+
+    <label class="login-label" for="secret-key">Secret Key</label>
+    <input
+      class="login-input"
+      type="password"
+      id="secret-key"
+      placeholder="Enter your admin secret key"
+      autocomplete="current-password"
+    />
+
+    <button class="login-btn" id="login-btn" onclick="handleLogin()">
+      Access Dashboard →
+    </button>
+    <p class="login-error" id="login-error"></p>
+    <p class="login-note">This panel is for GetPet administrators only.<br/>Keep this URL and key private.</p>
+  </div>
+</div>
+
+<!-- ── DASHBOARD ──────────────────────────────── -->
+<div id="dashboard">
+  <div class="top-bar">
+    <span class="top-bar-logo">🐾</span>
+    <span class="top-bar-title">GetPet — Verification Dashboard</span>
+    <span class="top-bar-badge" id="pending-count">0 Pending</span>
+    <button class="logout-btn" onclick="handleLogout()">Log Out</button>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" onclick="switchTab('pending', this)">⏳ Pending</button>
+    <button class="tab"        onclick="switchTab('approved', this)">✓ Approved</button>
+    <button class="tab"        onclick="switchTab('rejected', this)">✗ Rejected</button>
+  </div>
+
+  <div class="content">
+    <div class="stats-row" id="stats-row" style="display:none">
+      <div class="stat-card">
+        <div class="stat-val" id="stat-pending">–</div>
+        <div class="stat-lbl">Pending Review</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val" id="stat-approved" style="color:var(--green)">–</div>
+        <div class="stat-lbl">Verified Breeders</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val" id="stat-rejected" style="color:var(--red)">–</div>
+        <div class="stat-lbl">Rejected</div>
+      </div>
+    </div>
+
+    <div id="requests-container"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  // ── CONFIG ───────────────────────────────────────────────────────────────────
+  const SUPABASE_URL  = 'https://hhtjeellmolekjxyfqku.supabase.co';
+  // Anon key is public — it's safe to have here. The real secret is what you type.
+  const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhodGplZWxsbW9sZWtqeHlmcWt1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEwNzQ4NTYsImV4cCI6MjA5NjY1MDg1Nn0.3b1MY2d2rOSHG9LfQ7oYNUR8W3j7uTHzy98VK_za6gQ';
+
+  let secretKey   = '';
+  let currentTab  = 'pending';
+  let allCounts   = {};
+
+  // ── API HELPERS ──────────────────────────────────────────────────────────────
+  async function callFn(name, body) {
+    const resp = await fetch(`${SUPABASE_URL}/functions/v1/${name}`, {
+      method:  'POST',
+      headers: {
+        'Content-Type':  'application/json',
+        'Authorization': `Bearer ${SUPABASE_ANON}`,
+      },
+      body: JSON.stringify({ admin_password: secretKey, ...body }),
+    });
+    return resp.json();
+  }
+
+  // ── LOGIN ────────────────────────────────────────────────────────────────────
+  document.getElementById('secret-key').addEventListener('keydown', e => {
+    if (e.key === 'Enter') handleLogin();
+  });
+
+  async function handleLogin() {
+    const key = document.getElementById('secret-key').value.trim();
+    if (!key) return;
+
+    const btn = document.getElementById('login-btn');
+    const err = document.getElementById('login-error');
+    btn.disabled   = true;
+    btn.textContent = 'Verifying...';
+    err.textContent = '';
+
+    try {
+      secretKey     = key;
+      const data    = await callFn('admin-get-requests', { status: 'pending' });
+      if (data.error) throw new Error(data.error === 'Unauthorized' ? 'Invalid secret key.' : 'Server error: ' + data.error);
+
+      sessionStorage.setItem('gpAdminKey', key);
+      document.getElementById('login-screen').style.display = 'none';
+      document.getElementById('dashboard').style.display    = 'block';
+      await loadStats();
+      await loadRequests('pending');
+    } catch (e) {
+      secretKey       = '';
+      err.textContent = e.message || 'Login failed.';
+      btn.disabled    = false;
+      btn.textContent = 'Access Dashboard →';
+    }
+  }
+
+  function handleLogout() {
+    sessionStorage.removeItem('gpAdminKey');
+    secretKey = '';
+    document.getElementById('dashboard').style.display     = 'none';
+    document.getElementById('login-screen').style.display  = 'flex';
+    document.getElementById('secret-key').value = '';
+  }
+
+  // ── STATS ────────────────────────────────────────────────────────────────────
+  async function loadStats() {
+    const [p, a, r] = await Promise.all([
+      callFn('admin-get-requests', { status: 'pending'  }),
+      callFn('admin-get-requests', { status: 'approved' }),
+      callFn('admin-get-requests', { status: 'rejected' }),
+    ]);
+    allCounts = {
+      pending:  (p.requests || []).length,
+      approved: (a.requests || []).length,
+      rejected: (r.requests || []).length,
+    };
+    document.getElementById('stat-pending').textContent  = allCounts.pending;
+    document.getElementById('stat-approved').textContent = allCounts.approved;
+    document.getElementById('stat-rejected').textContent = allCounts.rejected;
+    document.getElementById('pending-count').textContent = `${allCounts.pending} Pending`;
+    document.getElementById('stats-row').style.display   = 'flex';
+  }
+
+  // ── REQUESTS ─────────────────────────────────────────────────────────────────
+  async function switchTab(status, el) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    el.classList.add('active');
+    currentTab = status;
+    await loadRequests(status);
+  }
+
+  async function loadRequests(status) {
+    const container = document.getElementById('requests-container');
+    container.innerHTML = '<div class="spinner"></div>';
+    const data = await callFn('admin-get-requests', { status });
+    renderRequests(data.requests || [], status, container);
+  }
+
+  function formatDate(iso) {
+    if (!iso) return '–';
+    return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
+  function renderRequests(requests, status, container) {
+    if (requests.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="icon">📭</div>
+          <p>No ${status} requests</p>
+        </div>`;
+      return;
+    }
+
+    const label = `<p class="section-label">${status.toUpperCase()} REQUESTS (${requests.length})</p>`;
+    const cards = requests.map(req => buildCard(req, status)).join('');
+    container.innerHTML = label + cards;
+  }
+
+  function buildCard(req, status) {
+    const b        = req.breeders || {};
+    const docs     = req.documents || [];
+    const statusCls = `status-${status}`;
+    const statusLbl = status === 'pending' ? '⏳ Pending' : status === 'approved' ? '✓ Approved' : '✗ Rejected';
+
+    const docThumbs = docs.map((url, i) => `
+      <div class="doc-thumb" onclick="window.open('${url}','_blank')">
+        <img src="${url}" alt="Document ${i+1}" loading="lazy" />
+        <div class="doc-num">${i+1}</div>
+        <div class="doc-thumb-overlay">Click to view</div>
+      </div>`).join('');
+
+    const actionBtns = status === 'pending' ? `
+      <div class="action-row">
+        <button class="reject-btn"  onclick="handleAction('${req.id}','${req.breeder_id}','reject')">✗ Reject</button>
+        <button class="approve-btn" onclick="handleAction('${req.id}','${req.breeder_id}','approve')">✓ Approve as Verified</button>
+      </div>` : '';
+
+    const reviewedLine = req.reviewed_at
+      ? `<p class="reviewed-at ${status === 'rejected' ? 'rejected' : ''}">
+           ${status === 'approved' ? '✓ Approved' : '✗ Rejected'} on ${formatDate(req.reviewed_at)}
+         </p>`
+      : '';
+
+    return `
+      <div class="request-card" id="card-${req.id}">
+        <div class="card-header" onclick="toggleCard('${req.id}')">
+          <div class="breeder-avatar">👤</div>
+          <div class="breeder-info">
+            <div class="breeder-name">${b.name || 'Unknown Breeder'}</div>
+            <div class="breeder-meta">📍 ${b.city || 'N/A'} · Since ${b.member_since || 'N/A'}</div>
+            <div class="breeder-date">Submitted: ${formatDate(req.submitted_at)}</div>
+          </div>
+          <span class="status-badge ${statusCls}">${statusLbl}</span>
+          <span class="expand-arrow" id="arrow-${req.id}">▼</span>
+        </div>
+        <div class="card-body" id="body-${req.id}">
+          <p class="docs-label">DOCUMENTS (${docs.length})</p>
+          <div class="docs-grid">${docThumbs}</div>
+          ${actionBtns}
+          ${reviewedLine}
+        </div>
+      </div>`;
+  }
+
+  function toggleCard(id) {
+    const body  = document.getElementById(`body-${id}`);
+    const arrow = document.getElementById(`arrow-${id}`);
+    const open  = body.classList.toggle('open');
+    arrow.classList.toggle('open', open);
+  }
+
+  // ── ACTIONS ──────────────────────────────────────────────────────────────────
+  async function handleAction(requestId, breederId, action) {
+    const label = action === 'approve' ? 'Approve as Verified' : 'Reject';
+    if (!confirm(`${label} this breeder? This cannot be undone easily.`)) return;
+
+    try {
+      const data = await callFn('admin-verify-breeder', {
+        breeder_id:  breederId,
+        request_id:  requestId,
+        action,
+      });
+      if (data.error) throw new Error(data.error);
+
+      showToast(
+        action === 'approve' ? '✓ Breeder approved & verified!' : '✗ Application rejected',
+        action === 'approve' ? 'success' : 'error'
+      );
+
+      await loadStats();
+      await loadRequests(currentTab);
+    } catch (e) {
+      showToast(e.message || 'Action failed', 'error');
+    }
+  }
+
+  // ── TOAST ────────────────────────────────────────────────────────────────────
+  function showToast(msg, type = '') {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className   = `toast ${type} show`;
+    setTimeout(() => t.classList.remove('show'), 3000);
+  }
+
+  // ── AUTO-LOGIN (session restore) ─────────────────────────────────────────────
+  const saved = sessionStorage.getItem('gpAdminKey');
+  if (saved) {
+    document.getElementById('secret-key').value = saved;
+    handleLogin();
+  }
+</script>
+</body>
+</html>

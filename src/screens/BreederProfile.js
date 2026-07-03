@@ -1,0 +1,211 @@
+import React from 'react';
+import {
+  View, Text, ScrollView, TouchableOpacity,
+  StyleSheet, SafeAreaView, StatusBar, Dimensions, Share,
+} from 'react-native';
+import { LISTINGS, MOCK_REVIEWS } from '../data/mockListings';
+
+const { width } = Dimensions.get('window');
+const CARD_W = (width - 52) / 2;
+
+function Stars({ rating, size = 12 }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 1 }}>
+      {[1,2,3,4,5].map(i => (
+        <Text key={i} style={{ fontSize: size, color: i <= Math.round(rating) ? '#c8a84a' : '#2e382e' }}>★</Text>
+      ))}
+    </View>
+  );
+}
+
+export default function BreederProfile({ listing, navigate }) {
+  const pet = listing || {};
+
+  const handleShare = () => {
+    Share.share({
+      title: `${pet.breederName} on GetPet`,
+      message: `Check out ${pet.breederName}'s pets on GetPet! They have ${pet.breed || 'great pets'} available in ${pet.city || 'your area'}. Download GetPet to see their listings.`,
+    });
+  };
+  // Show all listings by same breeder (by name match in mock data)
+  const breederListings = LISTINGS.filter(l => l.breederName === pet.breederName);
+
+  const stats = [
+    { label: 'Listings', value: breederListings.length },
+    { label: 'Reviews', value: pet.breederReviews || 24 },
+    { label: 'Rating', value: pet.rating || 4.9 },
+    { label: 'Since', value: pet.breederMember || '2021' },
+  ];
+
+  return (
+    <SafeAreaView style={s.safe}>
+      <StatusBar barStyle="light-content" backgroundColor="#080a09" />
+
+      {/* Header */}
+      <View style={s.header}>
+        <TouchableOpacity style={s.backBtn} onPress={() => navigate('listingDetail', { listing })}>
+          <Text style={s.backTxt}>←</Text>
+        </TouchableOpacity>
+        <Text style={s.headerTitle}>Breeder Profile</Text>
+        <TouchableOpacity style={s.shareBtn} onPress={handleShare}>
+          <Text style={{ fontSize: 16 }}>⬆️</Text>
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false}>
+
+        {/* Profile hero */}
+        <View style={s.profileHero}>
+          <View style={s.avatar}>
+            <Text style={{ fontSize: 36 }}>👤</Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+            <Text style={s.breederName}>{pet.breederName}</Text>
+            {pet.verified && (
+              <View style={s.blueTick}><Text style={s.blueTickTxt}>✓</Text></View>
+            )}
+          </View>
+          <Stars rating={pet.rating || 4.9} size={14} />
+          <Text style={s.location}>📍 {pet.city}</Text>
+        </View>
+
+        {/* Stats row */}
+        <View style={s.statsRow}>
+          {stats.map((st, i) => (
+            <View key={i} style={[s.statBox, i < stats.length - 1 && s.statBorder]}>
+              <Text style={s.statVal}>{st.value}</Text>
+              <Text style={s.statLbl}>{st.label}</Text>
+            </View>
+          ))}
+        </View>
+
+        {/* About */}
+        <View style={s.section}>
+          <Text style={s.secLabel}>ABOUT</Text>
+          <Text style={s.aboutTxt}>
+            Professional breeder with over {new Date().getFullYear() - parseInt(pet.breederMember || '2021')} years of experience. Specialises in {breederListings.map(l => l.breed).join(', ')}. All pets are raised at home, well socialised, and come with full documentation.
+          </Text>
+        </View>
+
+        <View style={s.divider} />
+
+        {/* Badges */}
+        <View style={s.section}>
+          <Text style={s.secLabel}>BADGES</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {[
+              { icon: '✓', label: 'ID Verified' },
+              { icon: '🐾', label: 'KCI Registered' },
+              { icon: '💉', label: 'Vaccination Docs' },
+              { icon: '⭐', label: 'Top Rated' },
+            ].map((b, i) => (
+              <View key={i} style={s.badge}>
+                <Text style={{ fontSize: 13 }}>{b.icon}</Text>
+                <Text style={s.badgeTxt}>{b.label}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+
+        <View style={s.divider} />
+
+        {/* Active Listings */}
+        <View style={s.section}>
+          <Text style={s.secLabel}>ACTIVE LISTINGS ({breederListings.length})</Text>
+          <View style={s.grid}>
+            {breederListings.map(item => (
+              <TouchableOpacity
+                key={item.id}
+                style={s.card}
+                onPress={() => navigate('listingDetail', { listing: item })}
+                activeOpacity={0.85}
+              >
+                <View style={s.cardImg}>
+                  <Text style={s.cardEmoji}>{item.emoji}</Text>
+                  {item.isNew && (
+                    <View style={s.newBadge}><Text style={s.newTxt}>NEW</Text></View>
+                  )}
+                </View>
+                <View style={s.cardInfo}>
+                  <Text style={s.cardBreed}>{item.breed}</Text>
+                  <Text style={s.cardName}>{item.name}</Text>
+                  <Text style={s.cardPrice}>₹{item.price.toLocaleString()}</Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        <View style={s.divider} />
+
+        {/* Reviews */}
+        <View style={s.section}>
+          <Text style={s.secLabel}>REVIEWS ({pet.breederReviews || 24})</Text>
+          {MOCK_REVIEWS.map(r => (
+            <View key={r.id} style={s.reviewCard}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                <Text style={s.reviewBuyer}>{r.buyer}</Text>
+                <Text style={{ color: '#7a8a7a', fontSize: 11 }}>{r.date}</Text>
+              </View>
+              <Stars rating={r.rating} size={11} />
+              <Text style={s.reviewBody}>{r.body}</Text>
+              {r.metInPerson && (
+                <View style={s.metBadge}><Text style={s.metTxt}>✓ Met in person & verified legit</Text></View>
+              )}
+            </View>
+          ))}
+        </View>
+
+        {/* Report */}
+        <TouchableOpacity style={s.reportBtn}>
+          <Text style={s.reportTxt}>🚩 Report this breeder</Text>
+        </TouchableOpacity>
+
+        <View style={{ height: 40 }} />
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  safe:         { flex: 1, backgroundColor: '#080a09' },
+  header:       { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.07)' },
+  backBtn:      { width: 38, height: 38, borderRadius: 19, backgroundColor: '#1d221d', alignItems: 'center', justifyContent: 'center' },
+  backTxt:      { color: '#eef2ee', fontSize: 18 },
+  headerTitle:  { color: '#eef2ee', fontSize: 17, fontWeight: '600' },
+  shareBtn:     { width: 38, height: 38, borderRadius: 19, backgroundColor: '#1d221d', alignItems: 'center', justifyContent: 'center' },
+  profileHero:  { alignItems: 'center', paddingTop: 28, paddingBottom: 20, paddingHorizontal: 24 },
+  avatar:       { width: 80, height: 80, borderRadius: 40, backgroundColor: '#1d221d', alignItems: 'center', justifyContent: 'center', borderWidth: 2.5, borderColor: '#72e85c', marginBottom: 14 },
+  breederName:  { color: '#eef2ee', fontSize: 22, fontWeight: '700' },
+  blueTick:     { width: 24, height: 24, borderRadius: 12, backgroundColor: '#1877f2', alignItems: 'center', justifyContent: 'center' },
+  blueTickTxt:  { color: '#fff', fontSize: 13, fontWeight: '800' },
+  location:     { color: '#7a8a7a', fontSize: 13, marginTop: 6 },
+  statsRow:     { flexDirection: 'row', marginHorizontal: 16, backgroundColor: '#0f1210', borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)', marginBottom: 6 },
+  statBox:      { flex: 1, alignItems: 'center', paddingVertical: 16 },
+  statBorder:   { borderRightWidth: 1, borderRightColor: 'rgba(255,255,255,0.07)' },
+  statVal:      { color: '#72e85c', fontSize: 18, fontWeight: '700', marginBottom: 3 },
+  statLbl:      { color: '#7a8a7a', fontSize: 11 },
+  section:      { paddingHorizontal: 16, paddingVertical: 16 },
+  secLabel:     { color: '#7a8a7a', fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginBottom: 12 },
+  divider:      { height: 1, backgroundColor: 'rgba(255,255,255,0.07)', marginHorizontal: 16 },
+  aboutTxt:     { color: '#7a8a7a', fontSize: 14, lineHeight: 22 },
+  badge:        { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#1d221d', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)' },
+  badgeTxt:     { color: '#eef2ee', fontSize: 12 },
+  grid:         { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  card:         { width: CARD_W, backgroundColor: '#0f1210', borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)', overflow: 'hidden' },
+  cardImg:      { height: 120, backgroundColor: '#1d221d', alignItems: 'center', justifyContent: 'center', position: 'relative' },
+  cardEmoji:    { fontSize: 50 },
+  newBadge:     { position: 'absolute', top: 8, left: 8, backgroundColor: '#c8a84a', borderRadius: 100, paddingHorizontal: 7, paddingVertical: 2 },
+  newTxt:       { fontSize: 9, fontWeight: '700', color: '#080a09' },
+  cardInfo:     { padding: 10 },
+  cardBreed:    { fontSize: 11, color: '#7a8a7a', marginBottom: 2 },
+  cardName:     { fontSize: 14, fontWeight: '600', color: '#eef2ee', marginBottom: 4 },
+  cardPrice:    { fontSize: 13, fontWeight: '600', color: '#72e85c' },
+  reviewCard:   { backgroundColor: '#0f1210', borderRadius: 12, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)', gap: 5 },
+  reviewBuyer:  { color: '#eef2ee', fontSize: 13, fontWeight: '600' },
+  reviewBody:   { color: '#7a8a7a', fontSize: 13, lineHeight: 19 },
+  metBadge:     { alignSelf: 'flex-start', backgroundColor: 'rgba(114,232,92,0.10)', borderRadius: 5, paddingHorizontal: 7, paddingVertical: 2, borderWidth: 1, borderColor: 'rgba(114,232,92,0.2)' },
+  metTxt:       { color: '#72e85c', fontSize: 10, fontWeight: '600' },
+  reportBtn:    { alignSelf: 'center', padding: 12, marginBottom: 8 },
+  reportTxt:    { color: '#e24b4b', fontSize: 13, opacity: 0.7 },
+});
