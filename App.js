@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, Animated, StyleSheet, StatusBar } from 'react-native';
+import { View, Text, TouchableOpacity, Animated, StyleSheet, StatusBar, Alert } from 'react-native';
 
+import { supabase } from './src/lib/supabase';
+
+import LoginScreen        from './src/screens/LoginScreen';
 import OnboardingScreen   from './src/screens/OnboardingScreen';
 import HomeScreen         from './src/screens/HomeScreen';
 import BreederHomeScreen  from './src/screens/BreederHomeScreen';
@@ -14,14 +17,6 @@ import ContactRevealed    from './src/screens/ContactRevealed';
 import BreederProfile     from './src/screens/BreederProfile';
 import AddListingScreen      from './src/screens/AddListingScreen';
 import GetVerifiedScreen     from './src/screens/GetVerifiedScreen';
-
-// ─── Mock user for testing (matches Rajesh Kumar in Supabase users/breeders) ─
-const TEST_USER = {
-  id:    '11111111-1111-1111-1111-111111111111',
-  email: 'rajesh@test.com',
-  phone: '+919876543210',
-  name:  'Rajesh Kumar',
-};
 
 // ─── Bottom Tab Bars ──────────────────────────────────────────────────────────
 const BUYER_TABS = [
@@ -75,8 +70,15 @@ const tb = StyleSheet.create({
 
 // ─── Main App ────────────────────────────────────────────────────────────────
 export default function App() {
-  const [showSplash,  setShowSplash]  = useState(true);
-  const [role,        setRole]        = useState(null);
+  const [splashDone,  setSplashDone]  = useState(false);
+
+  // Auth state
+  const [session,      setSession]      = useState(null);
+  const [authReady,    setAuthReady]    = useState(false);
+  const [profile,      setProfile]      = useState(null);   // row in public.users
+  const [profileState, setProfileState] = useState('idle'); // idle | loading | missing | ready
+
+  // Navigation state
   const [activeTab,   setActiveTab]   = useState('home');
   const [screenStack, setScreenStack] = useState([]);
   const [dashboardRefresh, setDashboardRefresh] = useState(0);
@@ -93,9 +95,52 @@ export default function App() {
       ]),
       Animated.timing(barAnim, { toValue: 1, duration: 1200, useNativeDriver: false }),
     ]).start(() => {
-      setTimeout(() => setShowSplash(false), 400);
+      setTimeout(() => setSplashDone(true), 400);
     });
   }, []);
+
+  // ── Restore session & listen for auth changes ──
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setAuthReady(true);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  // ── Load the user's profile row whenever the signed-in user changes ──
+  useEffect(() => {
+    if (!session?.user) {
+      setProfile(null);
+      setProfileState('idle');
+      return;
+    }
+    let cancelled = false;
+    setProfileState('loading');
+    (async () => {
+      const { data, error } = await supabase
+        .from('users')
+        .select('*')
+        .eq('id', session.user.id)
+        .maybeSingle();
+      if (cancelled) return;
+      if (error) {
+        console.warn('Profile load failed:', error.message);
+        setProfileState('missing');
+        return;
+      }
+      if (data) {
+        setProfile(data);
+        setProfileState('ready');
+      } else {
+        setProfileState('missing'); // first login → onboarding creates the row
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [session?.user?.id]);
 
   // ── Navigate ──
   const navigate = (screenName, params = {}) => {
@@ -108,14 +153,47 @@ export default function App() {
     }
   };
 
-  const handleOnboardingComplete = (selectedRole) => {
-    setRole(selectedRole);
+  // ── First login: role picked → create the profile row ──
+  const handleOnboardingComplete = async (selectedRole) => {
+    const authUser = session?.user;
+    if (!authUser) return;
+    const row = {
+      id:    authUser.id,
+      email: authUser.email,
+      name:  authUser.email ? authUser.email.split('@')[0] : 'Pet Lover',
+      role:  selectedRole,
+    };
+    const { data, error } = await supabase.from('users').upsert(row).select().single();
+    if (error) {
+      Alert.alert('Something went wrong', 'Could not save your profile. Please try again.\n\n' + error.message);
+      return;
+    }
+    setProfile(data);
+    setProfileState('ready');
     setActiveTab('home');
     setScreenStack([]);
   };
 
-  // ── SPLASH ──
-  if (showSplash) {
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setActiveTab('home');
+    setScreenStack([]);
+  };
+
+  const handleSwitchRole = async (newRole) => {
+    setProfile(p => (p ? { ...p, role: newRole } : p));
+    setActiveTab('home');
+    const { error } = await supabase.from('users').update({ role: newRole }).eq('id', session.user.id);
+    if (error) console.warn('Role switch failed to save:', error.message);
+  };
+
+  const user = profile
+    ? { id: profile.id, email: profile.email, phone: profile.phone, name: profile.name, city: profile.city, created_at: profile.created_at }
+    : null;
+  const role = profile?.role === 'breeder' ? 'breeder' : 'buyer';
+
+  // ── SPLASH (also covers auth restore & profile load) ──
+  if (!splashDone || !authReady || profileState === 'loading') {
     return (
       <View style={s.splash}>
         <StatusBar barStyle="light-content" backgroundColor="#080a09" />
@@ -138,8 +216,13 @@ export default function App() {
     );
   }
 
-  // ── ONBOARDING ──
-  if (!role) {
+  // ── LOGIN ──
+  if (!session) {
+    return <LoginScreen />;
+  }
+
+  // ── ONBOARDING (first login only — picks role, creates profile) ──
+  if (profileState !== 'ready') {
     return <OnboardingScreen onComplete={handleOnboardingComplete} />;
   }
 
@@ -157,23 +240,23 @@ export default function App() {
   const renderDetailScreen = () => {
     switch (currentScreen) {
       case 'listingDetail':
-        return <ListingDetail listing={currentParams.listing} navigate={navigate} />;
+        return <ListingDetail listing={currentParams.listing} navigate={navigate} user={user} />;
       case 'subscription':
-        return <SubscriptionScreen listing={currentParams.listing} navigate={navigate} user={TEST_USER} />;
+        return <SubscriptionScreen listing={currentParams.listing} navigate={navigate} user={user} />;
       case 'contactRevealed':
-        return <ContactRevealed listing={currentParams.listing} navigate={navigate} user={TEST_USER} />;
+        return <ContactRevealed listing={currentParams.listing} navigate={navigate} user={user} />;
       case 'breederProfile':
-        return <BreederProfile listing={currentParams.listing} navigate={navigate} />;
+        return <BreederProfile listing={currentParams.listing} navigate={navigate} user={user} />;
       case 'addListing':
         return (
           <AddListingScreen
             navigate={navigate}
-            user={TEST_USER}
+            user={user}
             onPublished={() => setDashboardRefresh(n => n + 1)}
           />
         );
       case 'getVerified':
-        return <GetVerifiedScreen navigate={navigate} user={TEST_USER} />;
+        return <GetVerifiedScreen navigate={navigate} user={user} />;
       default:
         return null;
     }
@@ -183,28 +266,28 @@ export default function App() {
     switch (activeTab) {
       case 'home':
         return role === 'breeder'
-          ? <BreederHomeScreen key={dashboardRefresh} navigate={navigate} user={TEST_USER} />
-          : <HomeScreen navigate={navigate} user={TEST_USER} />;
+          ? <BreederHomeScreen key={dashboardRefresh} navigate={navigate} user={user} />
+          : <HomeScreen navigate={navigate} user={user} />;
       case 'search':
-        return <SearchScreen navigate={navigate} />;
+        return <SearchScreen navigate={navigate} user={user} />;
       case 'chat':
         return <AIChatScreen navigate={navigate} />;
       case 'saved':
-        return <SavedScreen navigate={navigate} />;
+        return <SavedScreen navigate={navigate} user={user} />;
       case 'profile':
         return (
           <ProfileScreen
             navigate={navigate}
-            user={TEST_USER}
+            user={user}
             role={role}
-            onLogout={() => { setRole(null); setActiveTab('home'); setScreenStack([]); }}
-            onSwitchRole={(newRole) => { setRole(newRole); setActiveTab('home'); }}
+            onLogout={handleLogout}
+            onSwitchRole={handleSwitchRole}
           />
         );
       default:
         return role === 'breeder'
-          ? <BreederHomeScreen key={dashboardRefresh} navigate={navigate} user={TEST_USER} />
-          : <HomeScreen navigate={navigate} user={TEST_USER} />;
+          ? <BreederHomeScreen key={dashboardRefresh} navigate={navigate} user={user} />
+          : <HomeScreen navigate={navigate} user={user} />;
     }
   };
 

@@ -1,9 +1,8 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
   StyleSheet, SafeAreaView, StatusBar,
   KeyboardAvoidingView, Platform, ActivityIndicator,
-  Animated,
 } from 'react-native';
 import { supabase } from '../lib/supabase';
 
@@ -21,26 +20,19 @@ const C = {
   red:      '#e24b4b',
 };
 
-export default function LoginScreen({ onLogin }) {
-  const [step,      setStep]      = useState('email'); // 'email' | 'otp'
-  const [email,     setEmail]     = useState('');
-  const [otp,       setOtp]       = useState(['', '', '', '', '', '']);
-  const [loading,   setLoading]   = useState(false);
-  const [error,     setError]     = useState('');
-  const [countdown, setCountdown] = useState(0);
+export default function LoginScreen() {
+  const [mode,     setMode]     = useState('signin'); // 'signin' | 'signup'
+  const [email,    setEmail]    = useState('');
+  const [password, setPassword] = useState('');
+  const [showPw,   setShowPw]   = useState(false);
+  const [loading,  setLoading]  = useState(false);
+  const [error,    setError]    = useState('');
 
-  const otpRefs  = [useRef(), useRef(), useRef(), useRef(), useRef(), useRef()];
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-
-  const fadeIn = () => {
-    fadeAnim.setValue(0);
-    Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }).start();
-  };
-
+  const isSignup     = mode === 'signup';
   const isValidEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
+  const canSubmit    = isValidEmail(email) && password.length >= 6 && !loading;
 
-  // ── Send OTP to email ──
-  const sendOTP = async () => {
+  const submit = async () => {
     setError('');
     const cleanEmail = email.trim().toLowerCase();
 
@@ -48,80 +40,32 @@ export default function LoginScreen({ onLogin }) {
       setError('Please enter a valid email address');
       return;
     }
-
-    setLoading(true);
-    try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email: cleanEmail,
-        options: { shouldCreateUser: true },
-      });
-      if (error) throw error;
-
-      setStep('otp');
-      fadeIn();
-
-      // 30 second resend countdown
-      setCountdown(30);
-      const timer = setInterval(() => {
-        setCountdown(prev => {
-          if (prev <= 1) { clearInterval(timer); return 0; }
-          return prev - 1;
-        });
-      }, 1000);
-
-    } catch (err) {
-      setError(err.message || 'Failed to send code. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ── Verify OTP ──
-  const verifyOTP = async () => {
-    const code = otp.join('');
-    if (code.length !== 6) {
-      setError('Please enter the complete 6-digit code');
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters');
       return;
     }
 
-    setError('');
     setLoading(true);
-
     try {
-      const { data, error } = await supabase.auth.verifyOtp({
-        email: email.trim().toLowerCase(),
-        token: code,
-        type:  'email',
-      });
-      if (error) throw error;
-
-      onLogin(data.user);
-
+      if (isSignup) {
+        const { error } = await supabase.auth.signUp({ email: cleanEmail, password });
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
+        if (error) throw error;
+      }
+      // App.js reacts to the auth state change — nothing else to do here.
     } catch (err) {
-      setError('Invalid or expired code. Please try again.');
-      setOtp(['', '', '', '', '', '']);
-      otpRefs[0].current?.focus();
+      const msg = err?.message || '';
+      if (/already registered/i.test(msg)) {
+        setError('This email already has an account. Try signing in instead.');
+      } else if (/invalid login credentials/i.test(msg)) {
+        setError('Wrong email or password. New here? Tap "Create account" below.');
+      } else {
+        setError(msg || 'Something went wrong. Please try again.');
+      }
     } finally {
       setLoading(false);
-    }
-  };
-
-  // ── OTP input handling ──
-  const handleOtpChange = (val, idx) => {
-    const digit = val.replace(/[^0-9]/g, '').slice(-1);
-    const newOtp = [...otp];
-    newOtp[idx] = digit;
-    setOtp(newOtp);
-    setError('');
-
-    if (digit && idx < 5) {
-      otpRefs[idx + 1].current?.focus();
-    }
-  };
-
-  const handleOtpKeyPress = (e, idx) => {
-    if (e.nativeEvent.key === 'Backspace' && !otp[idx] && idx > 0) {
-      otpRefs[idx - 1].current?.focus();
     }
   };
 
@@ -146,110 +90,72 @@ export default function LoginScreen({ onLogin }) {
             </View>
           </View>
 
-          {/* ── STEP 1: Email input ── */}
-          {step === 'email' && (
-            <View style={s.card}>
-              <Text style={s.title}>Welcome 👋</Text>
-              <Text style={s.subtitle}>
-                Enter your email to get started.{'\n'}We'll send you a 6-digit login code.
-              </Text>
+          <View style={s.card}>
+            <Text style={s.title}>{isSignup ? 'Create account 🐾' : 'Welcome back 👋'}</Text>
+            <Text style={s.subtitle}>
+              {isSignup
+                ? 'Sign up with your email and a password\nto find your new family member.'
+                : 'Sign in with your email and password\nto continue.'}
+            </Text>
 
-              <View style={s.inputWrap}>
-                <Text style={s.inputIcon}>✉️</Text>
-                <TextInput
-                  style={s.emailInput}
-                  placeholder="you@example.com"
-                  placeholderTextColor={C.muted}
-                  value={email}
-                  onChangeText={t => { setEmail(t); setError(''); }}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoFocus
-                />
-              </View>
-
-              {error ? <Text style={s.errorTxt}>{error}</Text> : null}
-
-              <TouchableOpacity
-                style={[s.primaryBtn, (loading || !email) && s.primaryBtnDisabled]}
-                onPress={sendOTP}
-                disabled={loading || !email}
-                activeOpacity={0.85}
-              >
-                {loading
-                  ? <ActivityIndicator color="#080a09" />
-                  : <Text style={s.primaryBtnTxt}>Send Code →</Text>
-                }
-              </TouchableOpacity>
-
-              <Text style={s.legalTxt}>
-                By continuing you agree to GetPet's Terms of Service and Privacy Policy
-              </Text>
+            <View style={s.inputWrap}>
+              <Text style={s.inputIcon}>✉️</Text>
+              <TextInput
+                style={s.input}
+                placeholder="you@example.com"
+                placeholderTextColor={C.muted}
+                value={email}
+                onChangeText={t => { setEmail(t); setError(''); }}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
             </View>
-          )}
 
-          {/* ── STEP 2: OTP input ── */}
-          {step === 'otp' && (
-            <Animated.View style={[s.card, { opacity: fadeAnim }]}>
-              <Text style={s.title}>Check your inbox 📬</Text>
-              <Text style={s.subtitle}>
-                We sent a 6-digit code to{'\n'}
-                <Text style={{ color: C.green, fontWeight: '600' }}>
-                  {email.trim().toLowerCase()}
-                </Text>
+            <View style={s.inputWrap}>
+              <Text style={s.inputIcon}>🔒</Text>
+              <TextInput
+                style={s.input}
+                placeholder={isSignup ? 'Choose a password (min 6 chars)' : 'Password'}
+                placeholderTextColor={C.muted}
+                value={password}
+                onChangeText={t => { setPassword(t); setError(''); }}
+                secureTextEntry={!showPw}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <TouchableOpacity onPress={() => setShowPw(v => !v)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <Text style={{ fontSize: 15 }}>{showPw ? '🙈' : '👁️'}</Text>
+              </TouchableOpacity>
+            </View>
+
+            {error ? <Text style={s.errorTxt}>{error}</Text> : null}
+
+            <TouchableOpacity
+              style={[s.primaryBtn, !canSubmit && s.primaryBtnDisabled]}
+              onPress={submit}
+              disabled={!canSubmit}
+              activeOpacity={0.85}
+            >
+              {loading
+                ? <ActivityIndicator color="#080a09" />
+                : <Text style={s.primaryBtnTxt}>{isSignup ? 'Create Account →' : 'Sign In →'}</Text>
+              }
+            </TouchableOpacity>
+
+            <View style={s.switchRow}>
+              <Text style={s.switchTxt}>
+                {isSignup ? 'Already have an account? ' : "Don't have an account? "}
               </Text>
-
-              <View style={s.otpRow}>
-                {otp.map((digit, idx) => (
-                  <TextInput
-                    key={idx}
-                    ref={otpRefs[idx]}
-                    style={[s.otpBox, digit && s.otpBoxFilled]}
-                    value={digit}
-                    onChangeText={val => handleOtpChange(val, idx)}
-                    onKeyPress={e => handleOtpKeyPress(e, idx)}
-                    keyboardType="number-pad"
-                    maxLength={1}
-                    selectTextOnFocus
-                  />
-                ))}
-              </View>
-
-              {error ? <Text style={s.errorTxt}>{error}</Text> : null}
-
-              <TouchableOpacity
-                style={[s.primaryBtn, (loading || otp.join('').length !== 6) && s.primaryBtnDisabled]}
-                onPress={verifyOTP}
-                disabled={loading || otp.join('').length !== 6}
-                activeOpacity={0.85}
-              >
-                {loading
-                  ? <ActivityIndicator color="#080a09" />
-                  : <Text style={s.primaryBtnTxt}>Verify & Continue →</Text>
-                }
+              <TouchableOpacity onPress={() => { setMode(isSignup ? 'signin' : 'signup'); setError(''); }}>
+                <Text style={s.switchLink}>{isSignup ? 'Sign in' : 'Create account'}</Text>
               </TouchableOpacity>
+            </View>
 
-              <View style={s.resendRow}>
-                <Text style={s.resendTxt}>Didn't receive it? </Text>
-                {countdown > 0 ? (
-                  <Text style={s.resendCount}>Resend in {countdown}s</Text>
-                ) : (
-                  <TouchableOpacity onPress={sendOTP}>
-                    <Text style={s.resendLink}>Resend code</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-              <Text style={s.spamHint}>Check your spam folder if you don't see it</Text>
-
-              <TouchableOpacity
-                style={s.changeBtn}
-                onPress={() => { setStep('email'); setOtp(['','','','','','']); setError(''); }}
-              >
-                <Text style={s.changeTxt}>← Change email</Text>
-              </TouchableOpacity>
-            </Animated.View>
-          )}
+            <Text style={s.legalTxt}>
+              By continuing you agree to GetPet's Terms of Service and Privacy Policy
+            </Text>
+          </View>
 
         </View>
       </KeyboardAvoidingView>
@@ -288,7 +194,7 @@ const s = StyleSheet.create({
   title:    { color: C.text, fontSize: 22, fontWeight: '700', marginBottom: 8 },
   subtitle: { color: C.muted, fontSize: 14, lineHeight: 21, marginBottom: 24 },
 
-  // Email input
+  // Inputs
   inputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -296,33 +202,15 @@ const s = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1.5,
     borderColor: C.border2,
-    marginBottom: 16,
+    marginBottom: 14,
     paddingHorizontal: 14,
   },
-  inputIcon:  { fontSize: 16, marginRight: 10 },
-  emailInput: {
+  inputIcon: { fontSize: 16, marginRight: 10 },
+  input: {
     flex: 1,
     paddingVertical: 14,
     fontSize: 16,
     color: C.text,
-  },
-
-  // OTP boxes
-  otpRow: { flexDirection: 'row', gap: 10, justifyContent: 'center', marginBottom: 20 },
-  otpBox: {
-    width: 46, height: 54,
-    borderRadius: 14,
-    backgroundColor: C.surface,
-    borderWidth: 1.5,
-    borderColor: C.border2,
-    textAlign: 'center',
-    fontSize: 22,
-    fontWeight: '700',
-    color: C.text,
-  },
-  otpBoxFilled: {
-    borderColor: C.green,
-    backgroundColor: C.greenDim,
   },
 
   // Error
@@ -335,20 +223,15 @@ const s = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
     marginBottom: 16,
+    marginTop: 4,
   },
   primaryBtnDisabled: { backgroundColor: C.faint },
   primaryBtnTxt:      { color: '#080a09', fontSize: 16, fontWeight: '800' },
 
-  // Resend
-  resendRow:   { flexDirection: 'row', justifyContent: 'center', marginBottom: 6 },
-  resendTxt:   { color: C.muted, fontSize: 13 },
-  resendCount: { color: C.muted, fontSize: 13 },
-  resendLink:  { color: C.green, fontSize: 13, fontWeight: '600' },
-  spamHint:    { color: C.faint, fontSize: 11, textAlign: 'center', marginBottom: 10 },
-
-  // Change email
-  changeBtn: { alignItems: 'center', paddingVertical: 6 },
-  changeTxt: { color: C.muted, fontSize: 13 },
+  // Mode switch
+  switchRow:  { flexDirection: 'row', justifyContent: 'center', marginBottom: 14 },
+  switchTxt:  { color: C.muted, fontSize: 13 },
+  switchLink: { color: C.green, fontSize: 13, fontWeight: '600' },
 
   // Legal
   legalTxt: { color: C.faint, fontSize: 11, textAlign: 'center', lineHeight: 16 },

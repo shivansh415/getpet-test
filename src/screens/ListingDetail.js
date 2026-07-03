@@ -1,10 +1,10 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, Dimensions, FlatList, SafeAreaView,
-  StatusBar, Image,
+  StatusBar, Image, Modal, TextInput, ActivityIndicator, Alert,
 } from 'react-native';
-import { MOCK_REVIEWS } from '../data/mockListings';
+import { supabase } from '../lib/supabase';
 
 const { width } = Dimensions.get('window');
 
@@ -24,10 +24,128 @@ function Stars({ rating, size = 12 }) {
   );
 }
 
-export default function ListingDetail({ listing, navigate }) {
+function relativeDate(iso) {
+  if (!iso) return '';
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  if (days <= 0)  return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 7)   return `${days} days ago`;
+  if (days < 30)  return `${Math.floor(days / 7)} week${days >= 14 ? 's' : ''} ago`;
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export default function ListingDetail({ listing, navigate, user }) {
   const [activePhoto, setActivePhoto] = useState(0);
-  const [saved,       setSaved]       = useState(false);
-  const pet = listing || {};
+  const pet     = listing || {};
+  const breeder = pet.breeders || {};
+  const breederId = breeder.id || pet.breeder_id || null;
+
+  // ── Saved (favorites) state ──
+  const [favId,     setFavId]     = useState(null);
+  const [favBusy,   setFavBusy]   = useState(false);
+
+  // ── Reviews state ──
+  const [reviews,    setReviews]    = useState([]);
+  const [canReview,  setCanReview]  = useState(false);
+  const [showReview, setShowReview] = useState(false);
+  const [revRating,  setRevRating]  = useState(5);
+  const [revBody,    setRevBody]    = useState('');
+  const [revMet,     setRevMet]     = useState(true);
+  const [revSaving,  setRevSaving]  = useState(false);
+
+  useEffect(() => {
+    if (!user?.id || !pet.id) return;
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from('favorites')
+        .select('id')
+        .eq('user_id', user.id)
+        .eq('listing_id', pet.id)
+        .maybeSingle();
+      if (!cancelled && data) setFavId(data.id);
+    })();
+    return () => { cancelled = true; };
+  }, [user?.id, pet.id]);
+
+  useEffect(() => {
+    if (!breederId) return;
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from('reviews')
+        .select('id, buyer_id, rating, body, met_in_person, created_at, users ( name )')
+        .eq('breeder_id', breederId)
+        .order('created_at', { ascending: false });
+      if (!cancelled) setReviews(data || []);
+
+      // Only buyers who unlocked this breeder can review them
+      if (user?.id) {
+        const { data: unlock } = await supabase
+          .from('contacts_unlocked')
+          .select('id')
+          .eq('buyer_id', user.id)
+          .eq('breeder_id', breederId)
+          .limit(1)
+          .maybeSingle();
+        if (!cancelled) setCanReview(!!unlock);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [breederId, user?.id]);
+
+  const toggleSave = async () => {
+    if (!user?.id || !pet.id || favBusy) return;
+    setFavBusy(true);
+    try {
+      if (favId) {
+        const oldId = favId;
+        setFavId(null);
+        const { error } = await supabase.from('favorites').delete().eq('id', oldId);
+        if (error) setFavId(oldId);
+      } else {
+        const { data, error } = await supabase
+          .from('favorites')
+          .insert({ user_id: user.id, listing_id: pet.id })
+          .select('id')
+          .single();
+        if (!error && data) setFavId(data.id);
+      }
+    } finally {
+      setFavBusy(false);
+    }
+  };
+
+  const submitReview = async () => {
+    if (!revBody.trim()) {
+      Alert.alert('Almost there', 'Please write a few words about your experience.');
+      return;
+    }
+    setRevSaving(true);
+    try {
+      const { data, error } = await supabase
+        .from('reviews')
+        .insert({
+          buyer_id:      user.id,
+          breeder_id:    breederId,
+          listing_id:    pet.id,
+          rating:        revRating,
+          body:          revBody.trim(),
+          met_in_person: revMet,
+        })
+        .select('id, buyer_id, rating, body, met_in_person, created_at, users ( name )')
+        .single();
+      if (error) throw error;
+      setReviews(prev => [data, ...prev]);
+      setShowReview(false);
+      setRevBody('');
+      setRevRating(5);
+    } catch (e) {
+      Alert.alert('Could not post review', e.message);
+    } finally {
+      setRevSaving(false);
+    }
+  };
 
   // Use real photos if available, else fallback
   const photos = pet.photos?.length > 0
@@ -39,11 +157,13 @@ export default function ListingDetail({ listing, navigate }) {
     setActivePhoto(idx);
   };
 
-  const breeder   = pet.breeders || {};
-  const rating    = pet.rating   || breeder.rating   || 4.8;
-  const reviews   = pet.reviews  || breeder.reviews  || 24;
-  const memberSince = breeder.member_since || '2021';
-  const emoji     = pet.type === 'cat' ? '🐈' : '🐕';
+  const reviewCount = reviews.length;
+  const avgRating   = reviewCount > 0
+    ? Math.round((reviews.reduce((sum, r) => sum + (r.rating || 0), 0) / reviewCount) * 10) / 10
+    : null;
+  const memberSince   = breeder.member_since || '2021';
+  const emoji         = pet.type === 'cat' ? '🐈' : '🐕';
+  const alreadyReviewed = reviews.some(r => r.buyer_id === user?.id);
 
   return (
     <SafeAreaView style={s.safe}>
@@ -55,8 +175,8 @@ export default function ListingDetail({ listing, navigate }) {
           <Text style={s.headerBtnTxt}>←</Text>
         </TouchableOpacity>
         <Text style={s.headerTitle}>{pet.name}</Text>
-        <TouchableOpacity style={s.headerBtn} onPress={() => setSaved(!saved)}>
-          <Text style={{ fontSize: 18 }}>{saved ? '❤️' : '🤍'}</Text>
+        <TouchableOpacity style={s.headerBtn} onPress={toggleSave}>
+          <Text style={{ fontSize: 18 }}>{favId ? '❤️' : '🤍'}</Text>
         </TouchableOpacity>
       </View>
 
@@ -154,8 +274,14 @@ export default function ListingDetail({ listing, navigate }) {
                   <View style={s.blueTick}><Text style={s.blueTickTxt}>✓</Text></View>
                 )}
               </View>
-              <Stars rating={rating} size={12} />
-              <Text style={s.breederMeta}>{rating} · {reviews} reviews · Since {memberSince}</Text>
+              {avgRating ? (
+                <>
+                  <Stars rating={avgRating} size={12} />
+                  <Text style={s.breederMeta}>{avgRating} · {reviewCount} review{reviewCount !== 1 ? 's' : ''} · Since {memberSince}</Text>
+                </>
+              ) : (
+                <Text style={s.breederMeta}>No reviews yet · Since {memberSince}</Text>
+              )}
             </View>
             <Text style={{ color: '#7a8a7a', fontSize: 20 }}>›</Text>
           </TouchableOpacity>
@@ -191,25 +317,40 @@ export default function ListingDetail({ listing, navigate }) {
         {/* Reviews */}
         <View style={s.section}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-            <Text style={s.secLabel}>REVIEWS</Text>
-            <View style={{ alignItems: 'flex-end', gap: 2 }}>
-              <Text style={{ color: '#c8a84a', fontSize: 18, fontWeight: '700' }}>{rating}</Text>
-              <Stars rating={rating} size={11} />
-            </View>
-          </View>
-          {MOCK_REVIEWS.map(r => (
-            <View key={r.id} style={s.reviewCard}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                <Text style={s.reviewBuyer}>{r.buyer}</Text>
-                <Text style={{ color: '#7a8a7a', fontSize: 11 }}>{r.date}</Text>
+            <Text style={s.secLabel}>REVIEWS ({reviewCount})</Text>
+            {avgRating ? (
+              <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                <Text style={{ color: '#c8a84a', fontSize: 18, fontWeight: '700' }}>{avgRating}</Text>
+                <Stars rating={avgRating} size={11} />
               </View>
-              <Stars rating={r.rating} size={11} />
-              <Text style={s.reviewBody}>{r.body}</Text>
-              {r.metInPerson && (
-                <View style={s.metBadge}><Text style={s.metTxt}>✓ Met in person & verified legit</Text></View>
-              )}
-            </View>
-          ))}
+            ) : null}
+          </View>
+
+          {canReview && !alreadyReviewed && (
+            <TouchableOpacity style={s.writeReviewBtn} onPress={() => setShowReview(true)} activeOpacity={0.85}>
+              <Text style={s.writeReviewTxt}>✍️ Write a Review</Text>
+            </TouchableOpacity>
+          )}
+
+          {reviewCount === 0 ? (
+            <Text style={s.noReviews}>
+              No reviews yet.{canReview ? ' Be the first to share your experience!' : ''}
+            </Text>
+          ) : (
+            reviews.map(r => (
+              <View key={r.id} style={s.reviewCard}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <Text style={s.reviewBuyer}>{r.users?.name || 'GetPet Buyer'}</Text>
+                  <Text style={{ color: '#7a8a7a', fontSize: 11 }}>{relativeDate(r.created_at)}</Text>
+                </View>
+                <Stars rating={r.rating} size={11} />
+                <Text style={s.reviewBody}>{r.body}</Text>
+                {r.met_in_person && (
+                  <View style={s.metBadge}><Text style={s.metTxt}>✓ Met in person & verified legit</Text></View>
+                )}
+              </View>
+            ))
+          )}
         </View>
 
         <View style={{ height: 110 }} />
@@ -229,6 +370,55 @@ export default function ListingDetail({ listing, navigate }) {
           <Text style={s.unlockTxt}>🔓 Unlock</Text>
         </TouchableOpacity>
       </View>
+
+      {/* ── Write Review Modal ── */}
+      <Modal visible={showReview} transparent animationType="slide" onRequestClose={() => setShowReview(false)}>
+        <View style={s.modalBackdrop}>
+          <View style={s.modalCard}>
+            <Text style={s.modalTitle}>Review {breeder.name || 'this breeder'}</Text>
+
+            <View style={s.starPicker}>
+              {[1,2,3,4,5].map(i => (
+                <TouchableOpacity key={i} onPress={() => setRevRating(i)} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}>
+                  <Text style={{ fontSize: 32, color: i <= revRating ? '#c8a84a' : '#2e382e' }}>★</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <TextInput
+              style={s.reviewInput}
+              placeholder="How was your experience with this breeder?"
+              placeholderTextColor="#7a8a7a"
+              value={revBody}
+              onChangeText={setRevBody}
+              multiline
+              maxLength={500}
+            />
+
+            <TouchableOpacity style={s.metToggle} onPress={() => setRevMet(v => !v)} activeOpacity={0.7}>
+              <View style={[s.checkbox, revMet && s.checkboxOn]}>
+                {revMet && <Text style={{ color: '#080a09', fontSize: 12, fontWeight: '800' }}>✓</Text>}
+              </View>
+              <Text style={s.metToggleTxt}>I met this breeder in person</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[s.modalSubmit, (revSaving || !revBody.trim()) && { backgroundColor: '#2e382e' }]}
+              onPress={submitReview}
+              disabled={revSaving || !revBody.trim()}
+              activeOpacity={0.85}
+            >
+              {revSaving
+                ? <ActivityIndicator color="#080a09" />
+                : <Text style={s.modalSubmitTxt}>Post Review</Text>}
+            </TouchableOpacity>
+
+            <TouchableOpacity style={s.modalCancel} onPress={() => setShowReview(false)}>
+              <Text style={s.modalCancelTxt}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -289,6 +479,9 @@ const s = StyleSheet.create({
   mapSub:        { color: '#7a8a7a', fontSize: 12 },
   safetyTip:     { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginHorizontal: 16, marginVertical: 14, backgroundColor: 'rgba(200,168,74,0.08)', borderRadius: 10, padding: 12, borderWidth: 1, borderColor: 'rgba(200,168,74,0.18)' },
   safetyTxt:     { color: '#c8a84a', fontSize: 12, lineHeight: 18, flex: 1 },
+  writeReviewBtn:{ alignSelf: 'flex-start', backgroundColor: 'rgba(114,232,92,0.10)', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: 'rgba(114,232,92,0.3)', marginBottom: 14 },
+  writeReviewTxt:{ color: '#72e85c', fontSize: 13, fontWeight: '600' },
+  noReviews:     { color: '#7a8a7a', fontSize: 13, lineHeight: 19 },
   reviewCard:    { backgroundColor: '#1d221d', borderRadius: 12, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)', gap: 5 },
   reviewBuyer:   { color: '#eef2ee', fontSize: 13, fontWeight: '600' },
   reviewBody:    { color: '#7a8a7a', fontSize: 13, lineHeight: 19 },
@@ -299,4 +492,19 @@ const s = StyleSheet.create({
   stickySub:     { color: '#7a8a7a', fontSize: 11, marginTop: 2 },
   unlockBtn:     { backgroundColor: '#72e85c', borderRadius: 14, paddingHorizontal: 22, paddingVertical: 13 },
   unlockTxt:     { color: '#080a09', fontSize: 15, fontWeight: '800' },
+
+  // Review modal
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
+  modalCard:     { backgroundColor: '#0f1210', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 40, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)' },
+  modalTitle:    { color: '#eef2ee', fontSize: 18, fontWeight: '700', marginBottom: 16, textAlign: 'center' },
+  starPicker:    { flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 18 },
+  reviewInput:   { backgroundColor: '#1d221d', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', padding: 14, color: '#eef2ee', fontSize: 14, minHeight: 100, textAlignVertical: 'top', marginBottom: 14 },
+  metToggle:     { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
+  checkbox:      { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center' },
+  checkboxOn:    { backgroundColor: '#72e85c', borderColor: '#72e85c' },
+  metToggleTxt:  { color: '#eef2ee', fontSize: 13 },
+  modalSubmit:   { backgroundColor: '#72e85c', borderRadius: 14, paddingVertical: 15, alignItems: 'center', marginBottom: 10 },
+  modalSubmitTxt:{ color: '#080a09', fontSize: 15, fontWeight: '800' },
+  modalCancel:   { alignItems: 'center', paddingVertical: 8 },
+  modalCancelTxt:{ color: '#7a8a7a', fontSize: 13 },
 });

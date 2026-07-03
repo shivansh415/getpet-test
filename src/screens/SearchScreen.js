@@ -1,34 +1,76 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, SafeAreaView, StatusBar, TextInput, Dimensions,
+  Image, ActivityIndicator,
 } from 'react-native';
-import { LISTINGS } from '../data/mockListings';
+import { supabase } from '../lib/supabase';
 
 const { width } = Dimensions.get('window');
 const CARD_W = (width - 52) / 2;
 
 const BREEDS = ['Golden Retriever', 'Labrador', 'French Bulldog', 'German Shepherd', 'Shih Tzu', 'Maine Coon', 'Persian Cat', 'Ragdoll'];
-const CITIES  = ['Pune', 'Mumbai', 'Delhi', 'Bengaluru', 'Hyderabad', 'Chennai'];
+const FALLBACK_CITIES = ['Pune', 'Mumbai', 'Delhi', 'Bengaluru', 'Hyderabad', 'Chennai'];
+const FALLBACK_EMOJI = { dog: '🐕', cat: '🐈' };
 
 export default function SearchScreen({ navigate }) {
+  const [listings,  setListings]  = useState([]);
+  const [loading,   setLoading]   = useState(true);
+  const [error,     setError]     = useState('');
   const [query,     setQuery]     = useState('');
   const [typeFilter,setTypeFilter]= useState('all');
-  const [sortBy,    setSortBy]    = useState('dist');
+  const [sortBy,    setSortBy]    = useState('newest');
   const [searched,  setSearched]  = useState(false);
 
-  const results = LISTINGS.filter(l => {
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('listings')
+          .select(`
+            id, name, breed, type, gender, price, description,
+            status, is_new, dob, photos, created_at,
+            breeders (
+              id, name, verified, city, city_lat, city_lng,
+              member_since, user_id,
+              users ( phone )
+            )
+          `)
+          .eq('status', 'available')
+          .order('created_at', { ascending: false });
+        if (error) throw error;
+        if (!cancelled) setListings(data || []);
+      } catch (e) {
+        if (!cancelled) setError('Could not load listings. Please try again.');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  // Cities that actually have listings (fall back to the popular list)
+  const cities = [...new Set(listings.map(l => l.breeders?.city).filter(Boolean))];
+  const cityPills = cities.length > 0 ? cities : FALLBACK_CITIES;
+
+  const results = listings.filter(l => {
     if (typeFilter === 'dogs' && l.type !== 'dog') return false;
     if (typeFilter === 'cats' && l.type !== 'cat') return false;
-    if (query && !l.breed.toLowerCase().includes(query.toLowerCase()) &&
-                 !l.name.toLowerCase().includes(query.toLowerCase()) &&
-                 !l.city.toLowerCase().includes(query.toLowerCase())) return false;
+    if (query) {
+      const q = query.toLowerCase();
+      const matches =
+        l.breed?.toLowerCase().includes(q) ||
+        l.name?.toLowerCase().includes(q) ||
+        l.breeders?.city?.toLowerCase().includes(q);
+      if (!matches) return false;
+    }
     return true;
   }).sort((a, b) => {
-    if (sortBy === 'price_asc')  return a.price - b.price;
-    if (sortBy === 'price_desc') return b.price - a.price;
-    if (sortBy === 'rating')     return b.rating - a.rating;
-    return parseFloat(a.dist) - parseFloat(b.dist);
+    if (sortBy === 'price_asc')  return (a.price || 0) - (b.price || 0);
+    if (sortBy === 'price_desc') return (b.price || 0) - (a.price || 0);
+    if (sortBy === 'verified')   return (b.breeders?.verified ? 1 : 0) - (a.breeders?.verified ? 1 : 0);
+    return new Date(b.created_at) - new Date(a.created_at); // newest
   });
 
   return (
@@ -70,7 +112,7 @@ export default function SearchScreen({ navigate }) {
             <TouchableOpacity
               key={f.key}
               style={[s.filterPill, typeFilter === f.key && s.filterPillActive]}
-              onPress={() => setTypeFilter(f.key)}
+              onPress={() => { setTypeFilter(f.key); setSearched(true); }}
             >
               <Text style={[s.filterTxt, typeFilter === f.key && s.filterTxtActive]}>{f.label}</Text>
             </TouchableOpacity>
@@ -79,10 +121,10 @@ export default function SearchScreen({ navigate }) {
           <View style={s.filterDivider} />
 
           {[
-            { key: 'dist',       label: '📍 Nearest' },
+            { key: 'newest',     label: '✨ Newest'   },
             { key: 'price_asc',  label: '₹ Low→High' },
             { key: 'price_desc', label: '₹ High→Low' },
-            { key: 'rating',     label: '⭐ Rating'   },
+            { key: 'verified',   label: '✓ Verified'  },
           ].map(f => (
             <TouchableOpacity
               key={f.key}
@@ -97,8 +139,20 @@ export default function SearchScreen({ navigate }) {
 
       <ScrollView showsVerticalScrollIndicator={false}>
 
+        {/* Loading / error */}
+        {loading && (
+          <View style={s.centerBox}>
+            <ActivityIndicator color="#72e85c" />
+          </View>
+        )}
+        {error ? (
+          <View style={s.centerBox}>
+            <Text style={s.errorTxt}>{error}</Text>
+          </View>
+        ) : null}
+
         {/* Popular breeds (when not searching) */}
-        {!searched && (
+        {!loading && !searched && (
           <View style={s.section}>
             <Text style={s.secLabel}>POPULAR BREEDS</Text>
             <View style={s.breedWrap}>
@@ -110,7 +164,7 @@ export default function SearchScreen({ navigate }) {
             </View>
             <Text style={[s.secLabel, { marginTop: 20 }]}>BROWSE BY CITY</Text>
             <View style={s.cityWrap}>
-              {CITIES.map(c => (
+              {cityPills.map(c => (
                 <TouchableOpacity key={c} style={s.cityPill} onPress={() => { setQuery(c); setSearched(true); }}>
                   <Text style={s.cityTxt}>📍 {c}</Text>
                 </TouchableOpacity>
@@ -120,33 +174,41 @@ export default function SearchScreen({ navigate }) {
         )}
 
         {/* Results */}
-        {searched && (
+        {!loading && searched && (
           <View style={s.section}>
             <Text style={s.resultCount}>{results.length} results {query ? `for "${query}"` : ''}</Text>
             <View style={s.grid}>
-              {results.map(item => (
-                <TouchableOpacity
-                  key={item.id}
-                  style={s.card}
-                  onPress={() => navigate('listingDetail', { listing: item })}
-                  activeOpacity={0.85}
-                >
-                  <View style={s.cardImg}>
-                    <Text style={s.cardEmoji}>{item.emoji}</Text>
-                    {item.verified && (
-                      <View style={s.verBadge}><Text style={s.verTxt}>✓</Text></View>
-                    )}
-                  </View>
-                  <View style={s.cardInfo}>
-                    <Text style={s.cardBreed}>{item.breed}</Text>
-                    <Text style={s.cardName}>{item.name}</Text>
-                    <View style={s.cardFoot}>
-                      <Text style={s.cardPrice}>₹{item.price.toLocaleString()}</Text>
-                      <Text style={s.cardDist}>{item.dist}</Text>
+              {results.map(item => {
+                const photoUrl = item.photos?.[0] || null;
+                const emoji    = FALLBACK_EMOJI[item.type] || '🐾';
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={s.card}
+                    onPress={() => navigate('listingDetail', { listing: item })}
+                    activeOpacity={0.85}
+                  >
+                    <View style={s.cardImg}>
+                      {photoUrl ? (
+                        <Image source={{ uri: photoUrl }} style={s.cardPhoto} resizeMode="cover" />
+                      ) : (
+                        <Text style={s.cardEmoji}>{emoji}</Text>
+                      )}
+                      {item.breeders?.verified && (
+                        <View style={s.verBadge}><Text style={s.verTxt}>✓</Text></View>
+                      )}
                     </View>
-                  </View>
-                </TouchableOpacity>
-              ))}
+                    <View style={s.cardInfo}>
+                      <Text style={s.cardBreed} numberOfLines={1}>{item.breed}</Text>
+                      <Text style={s.cardName}>{item.name}</Text>
+                      <View style={s.cardFoot}>
+                        <Text style={s.cardPrice}>₹{(item.price || 0).toLocaleString()}</Text>
+                        <Text style={s.cardDist}>{item.breeders?.city || ''}</Text>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
             {results.length === 0 && (
               <View style={s.noResults}>
@@ -178,6 +240,8 @@ const s = StyleSheet.create({
   filterTxt:      { fontSize: 12, fontWeight: '500', color: '#7a8a7a' },
   filterTxtActive:{ color: '#72e85c' },
   filterDivider:  { width: 1, backgroundColor: 'rgba(255,255,255,0.1)', marginVertical: 4 },
+  centerBox:      { alignItems: 'center', paddingTop: 48, paddingHorizontal: 32 },
+  errorTxt:       { color: '#e24b4b', fontSize: 13, textAlign: 'center' },
   section:        { paddingHorizontal: 16, paddingTop: 6 },
   secLabel:       { color: '#7a8a7a', fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginBottom: 10 },
   breedWrap:      { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -190,6 +254,7 @@ const s = StyleSheet.create({
   grid:           { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   card:           { width: CARD_W, backgroundColor: '#0f1210', borderRadius: 18, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)', overflow: 'hidden' },
   cardImg:        { height: 130, backgroundColor: '#1d221d', alignItems: 'center', justifyContent: 'center', position: 'relative' },
+  cardPhoto:      { width: '100%', height: '100%', position: 'absolute', top: 0, left: 0 },
   cardEmoji:      { fontSize: 54 },
   verBadge:       { position: 'absolute', top: 8, right: 8, backgroundColor: 'rgba(8,10,9,0.75)', borderRadius: 100, paddingHorizontal: 6, paddingVertical: 2 },
   verTxt:         { fontSize: 10, color: '#72e85c', fontWeight: '700' },

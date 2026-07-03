@@ -1,26 +1,17 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, SafeAreaView, StatusBar, Alert, Linking, Share,
+  RefreshControl,
 } from 'react-native';
+import { supabase } from '../lib/supabase';
 
-const MOCK_USER = {
-  name:          'Rahul M.',
-  email:         'rahul@example.com',
-  phone:         '+91 98765 43210',
-  plan:          'Standard',
-  planPrice:     499,
-  contactsUsed:  3,
-  contactsTotal: 8,
-  renewDate:     '7 Jul 2026',
-  joinDate:      'Jan 2026',
+const PLAN_META = {
+  starter:   { label: 'Starter',   price: 199,  total: 3 },
+  standard:  { label: 'Standard',  price: 499,  total: 8 },
+  premium:   { label: 'Premium',   price: 999,  total: 15 },
+  unlimited: { label: 'Unlimited', price: 1999, total: null }, // null = unlimited
 };
-
-const HISTORY = [
-  { id: '1', petName: 'Max',   breed: 'Golden Retriever', breeder: 'Rajesh Kumar', date: '2 days ago',  emoji: '🐕' },
-  { id: '2', petName: 'Rocky', breed: 'Labrador',         breeder: 'Rajesh Kumar', date: '5 days ago',  emoji: '🐕' },
-  { id: '3', petName: 'Luna',  breed: 'Maine Coon',       breeder: 'Priya Shah',   date: '2 weeks ago', emoji: '🐈' },
-];
 
 const TERMS_TEXT =
   'GetPet connects pet buyers with verified breeders. We do not handle any pet transactions directly.\n\n' +
@@ -30,15 +21,74 @@ const TERMS_TEXT =
   '• GetPet is not responsible for disputes between buyers and breeders.\n\n' +
   'By using GetPet you agree to these terms.';
 
-export default function ProfileScreen({ navigate, role, onLogout }) {
-  const u           = MOCK_USER;
-  const isBuyer     = role !== 'breeder';
-  const contactsPct = (u.contactsUsed / u.contactsTotal) * 100;
+function relativeDate(iso) {
+  if (!iso) return '';
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  if (days <= 0)  return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 7)   return `${days} days ago`;
+  if (days < 30)  return `${Math.floor(days / 7)} week${days >= 14 ? 's' : ''} ago`;
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+export default function ProfileScreen({ navigate, user, role, onLogout, onSwitchRole }) {
+  const isBuyer = role !== 'breeder';
+
+  const [subscription, setSubscription] = useState(null);
+  const [history,      setHistory]      = useState([]);
+  const [breederRow,   setBreederRow]   = useState(null);
+  const [refreshing,   setRefreshing]   = useState(false);
+
+  const loadData = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const [subRes, histRes, breederRes] = await Promise.all([
+        supabase.from('subscriptions')
+          .select('plan, contacts_remaining, reset_date, created_at')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(1).maybeSingle(),
+        supabase.from('contacts_unlocked')
+          .select('id, unlocked_at, listings ( name, breed, type ), breeders ( name )')
+          .eq('buyer_id', user.id)
+          .order('unlocked_at', { ascending: false }),
+        supabase.from('breeders')
+          .select('id, verified')
+          .eq('user_id', user.id)
+          .maybeSingle(),
+      ]);
+      setSubscription(subRes.data || null);
+      setHistory(histRes.data || []);
+      setBreederRow(breederRes.data || null);
+    } catch (e) {
+      console.warn('Profile data load failed:', e.message);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => { loadData(); }, [loadData]);
+
+  const onRefresh = () => { setRefreshing(true); loadData(); };
+
+  const planMeta   = subscription ? PLAN_META[subscription.plan] : null;
+  const planActive = subscription && (!subscription.reset_date || new Date(subscription.reset_date) >= new Date());
+  const totalContacts = planMeta?.total;
+  const remaining     = subscription?.contacts_remaining ?? 0;
+  const usedPct       = totalContacts
+    ? Math.min(100, Math.max(0, ((totalContacts - remaining) / totalContacts) * 100))
+    : 0;
+
+  const displayName = user?.name  || 'Pet Lover';
+  const joinDate    = user?.created_at
+    ? new Date(user.created_at).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+    : '';
 
   const handleReferFriend = () => {
+    const code = (user?.phone?.slice(-4)) || (user?.email?.slice(0, 4).toUpperCase()) || 'PAWS';
     Share.share({
       message:
-        `Hey! I'm using GetPet to find verified pets near me. Download it and use my referral code GETPET-${u.phone.slice(-4)} to get 1 free contact unlock! 🐾`,
+        `Hey! I'm using GetPet to find verified pets near me. Download it and use my referral code GETPET-${code} to get 1 free contact unlock! 🐾`,
     });
   };
 
@@ -59,8 +109,34 @@ export default function ProfileScreen({ navigate, role, onLogout }) {
     Alert.alert('Terms of Service', TERMS_TEXT, [{ text: 'Got it' }]);
   };
 
-  // Settings rows for both roles
+  const handleSwitchRole = () => {
+    const newRole = isBuyer ? 'breeder' : 'buyer';
+    Alert.alert(
+      `Switch to ${isBuyer ? 'Breeder' : 'Buyer'} mode?`,
+      isBuyer
+        ? 'You\'ll get the breeder dashboard to list and manage your pets.'
+        : 'You\'ll switch back to browsing pets as a buyer.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Switch', onPress: () => onSwitchRole?.(newRole) },
+      ],
+    );
+  };
+
+  const handleLogout = () => {
+    Alert.alert('Log out?', 'You can sign back in anytime.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Log Out', style: 'destructive', onPress: onLogout },
+    ]);
+  };
+
   const SETTINGS = [
+    {
+      icon: isBuyer ? '🏠' : '🐾',
+      label: `Switch to ${isBuyer ? 'Breeder' : 'Buyer'} Mode`,
+      sub: isBuyer ? 'List and manage your pets' : 'Browse pets as a buyer',
+      onPress: handleSwitchRole,
+    },
     { icon: '⭐', label: 'Rate GetPet',    sub: 'Leave a review on the store', onPress: handleRateApp     },
     { icon: '🎁', label: 'Refer a Friend', sub: 'Share & get 1 free contact',  onPress: handleReferFriend },
     { icon: '❓', label: 'Help & Support', sub: 'Chat with our AI assistant',   onPress: handleHelpSupport },
@@ -80,75 +156,127 @@ export default function ProfileScreen({ navigate, role, onLogout }) {
         </View>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#72e85c" colors={['#72e85c']} />
+        }
+      >
 
         {/* ── User card ── */}
         <View style={s.userCard}>
           <View style={[s.avatar, !isBuyer && s.avatarBreeder]}>
-            <Text style={s.avatarTxt}>{u.name[0]}</Text>
+            <Text style={s.avatarTxt}>{displayName[0]?.toUpperCase()}</Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={s.userName}>{u.name}</Text>
-            <Text style={s.userEmail}>{u.email}</Text>
-            <Text style={s.userPhone}>{u.phone}</Text>
+            <Text style={s.userName}>{displayName}</Text>
+            <Text style={s.userEmail}>{user?.email}</Text>
+            {user?.phone ? <Text style={s.userPhone}>{user.phone}</Text> : null}
           </View>
-          <View style={s.memberBadge}>
-            <Text style={s.memberTxt}>Since {u.joinDate}</Text>
-          </View>
+          {joinDate ? (
+            <View style={s.memberBadge}>
+              <Text style={s.memberTxt}>Since {joinDate}</Text>
+            </View>
+          ) : null}
         </View>
 
         {/* ── Subscription card (buyers only) ── */}
         {isBuyer && (
           <View style={s.subCard}>
-            <View style={s.subTop}>
-              <View>
-                <Text style={s.subPlan}>{u.plan} Plan</Text>
-                <Text style={s.subPrice}>₹{u.planPrice}/month</Text>
-              </View>
-              <TouchableOpacity style={s.upgradeBtn} onPress={() => navigate('subscription', {})}>
-                <Text style={s.upgradeTxt}>Upgrade</Text>
-              </TouchableOpacity>
-            </View>
-            <View style={s.contactsRow}>
-              <Text style={s.contactsLbl}>Contacts used</Text>
-              <Text style={s.contactsNum}>{u.contactsUsed} / {u.contactsTotal}</Text>
-            </View>
-            <View style={s.barTrack}>
-              <View style={[s.barFill, { width: `${contactsPct}%` }]} />
-            </View>
-            <Text style={s.renewTxt}>Renews {u.renewDate} · Unused contacts reset</Text>
+            {planActive && planMeta ? (
+              <>
+                <View style={s.subTop}>
+                  <View>
+                    <Text style={s.subPlan}>{planMeta.label} Plan</Text>
+                    <Text style={s.subPrice}>₹{planMeta.price}/month</Text>
+                  </View>
+                  <TouchableOpacity style={s.upgradeBtn} onPress={() => navigate('subscription', {})}>
+                    <Text style={s.upgradeTxt}>Upgrade</Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={s.contactsRow}>
+                  <Text style={s.contactsLbl}>Contacts left</Text>
+                  <Text style={s.contactsNum}>
+                    {totalContacts ? `${remaining} / ${totalContacts}` : 'Unlimited ∞'}
+                  </Text>
+                </View>
+                {totalContacts ? (
+                  <View style={s.barTrack}>
+                    <View style={[s.barFill, { width: `${100 - usedPct}%` }]} />
+                  </View>
+                ) : null}
+                {subscription.reset_date ? (
+                  <Text style={s.renewTxt}>
+                    Renews {new Date(subscription.reset_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} · Unused contacts reset
+                  </Text>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <View style={s.subTop}>
+                  <View>
+                    <Text style={s.subPlan}>No active plan</Text>
+                    <Text style={s.renewTxt}>Subscribe to unlock breeder contacts</Text>
+                  </View>
+                  <TouchableOpacity style={s.upgradeBtn} onPress={() => navigate('subscription', {})}>
+                    <Text style={s.upgradeTxt}>View Plans</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
           </View>
         )}
 
         {/* ── Breeder info card (breeders only) ── */}
         {!isBuyer && (
-          <View style={s.breederCard}>
-            <View style={s.breederCardRow}>
-              <Text style={s.breederCardIcon}>✓</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={s.breederCardTitle}>Verified Breeder</Text>
-                <Text style={s.breederCardSub}>Your listings are visible to all buyers</Text>
+          breederRow?.verified ? (
+            <View style={s.breederCard}>
+              <View style={s.breederCardRow}>
+                <Text style={s.breederCardIcon}>✓</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.breederCardTitle}>Verified Breeder</Text>
+                  <Text style={s.breederCardSub}>Your listings are visible to all buyers</Text>
+                </View>
               </View>
             </View>
-          </View>
+          ) : (
+            <TouchableOpacity style={s.breederCard} onPress={() => navigate('getVerified')} activeOpacity={0.8}>
+              <View style={s.breederCardRow}>
+                <Text style={s.breederCardIcon}>🛡️</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.breederCardTitle}>Not verified yet</Text>
+                  <Text style={s.breederCardSub}>Get the ✓ badge — buyers trust verified breeders</Text>
+                </View>
+                <Text style={{ color: '#c8a84a', fontSize: 16 }}>›</Text>
+              </View>
+            </TouchableOpacity>
+          )
         )}
 
         {/* ── Unlocked contacts history (buyers only) ── */}
         {isBuyer && (
           <View style={s.section}>
-            <Text style={s.secLabel}>UNLOCKED CONTACTS ({HISTORY.length})</Text>
-            {HISTORY.map(h => (
-              <View key={h.id} style={s.historyRow}>
-                <View style={s.historyIcon}>
-                  <Text style={{ fontSize: 20 }}>{h.emoji}</Text>
+            <Text style={s.secLabel}>UNLOCKED CONTACTS ({history.length})</Text>
+            {history.length === 0 ? (
+              <Text style={s.emptyHistory}>
+                No contacts unlocked yet. Find a pet you love and unlock the breeder's contact!
+              </Text>
+            ) : (
+              history.map(h => (
+                <View key={h.id} style={s.historyRow}>
+                  <View style={s.historyIcon}>
+                    <Text style={{ fontSize: 20 }}>{h.listings?.type === 'cat' ? '🐈' : '🐕'}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.historyPet}>
+                      {h.listings ? `${h.listings.name} · ${h.listings.breed}` : 'Listing removed'}
+                    </Text>
+                    <Text style={s.historyBreeder}>{h.breeders?.name || 'Breeder'}</Text>
+                  </View>
+                  <Text style={s.historyDate}>{relativeDate(h.unlocked_at)}</Text>
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.historyPet}>{h.petName} · {h.breed}</Text>
-                  <Text style={s.historyBreeder}>{h.breeder}</Text>
-                </View>
-                <Text style={s.historyDate}>{h.date}</Text>
-              </View>
-            ))}
+              ))
+            )}
           </View>
         )}
 
@@ -175,7 +303,7 @@ export default function ProfileScreen({ navigate, role, onLogout }) {
         </View>
 
         {/* ── Logout ── */}
-        <TouchableOpacity style={s.logoutBtn} onPress={onLogout}>
+        <TouchableOpacity style={s.logoutBtn} onPress={handleLogout}>
           <Text style={s.logoutTxt}>Log Out</Text>
         </TouchableOpacity>
 
@@ -231,6 +359,7 @@ const s = StyleSheet.create({
   section:        { paddingHorizontal: 16, paddingVertical: 14 },
   secLabel:       { color: '#7a8a7a', fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginBottom: 12 },
   divider:        { height: 1, backgroundColor: 'rgba(255,255,255,0.07)', marginHorizontal: 16 },
+  emptyHistory:   { color: '#7a8a7a', fontSize: 13, lineHeight: 19 },
   historyRow:     { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.05)' },
   historyIcon:    { width: 40, height: 40, borderRadius: 12, backgroundColor: '#1d221d', alignItems: 'center', justifyContent: 'center' },
   historyPet:     { color: '#eef2ee', fontSize: 13, fontWeight: '600', marginBottom: 2 },
