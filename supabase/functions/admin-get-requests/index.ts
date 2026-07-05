@@ -10,13 +10,23 @@ const cors = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+function timingSafeEqual(a: string, b: string) {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a), bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let result = 0;
+  for (let i = 0; i < ab.length; i++) result |= ab[i] ^ bb[i];
+  return result === 0;
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   try {
     const { admin_password, status = 'pending' } = await req.json();
 
-    if (admin_password !== ADMIN_PASSWORD) {
+    if (!admin_password || !timingSafeEqual(admin_password, ADMIN_PASSWORD)) {
+      await new Promise((r) => setTimeout(r, 1000)); // slow brute force attempts
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
       });
@@ -36,7 +46,20 @@ serve(async (req) => {
 
     if (error) throw error;
 
-    return new Response(JSON.stringify({ requests: data }), {
+    // Documents live in a private bucket as storage paths — sign them for viewing.
+    // (Old records may hold full URLs; pass those through untouched.)
+    const requests = await Promise.all((data || []).map(async (reqRow) => {
+      const docs = await Promise.all((reqRow.documents || []).map(async (doc: string) => {
+        if (doc.startsWith('http')) return doc;
+        const { data: signed } = await supabase.storage
+          .from('verification-docs')
+          .createSignedUrl(doc, 3600);
+        return signed?.signedUrl || doc;
+      }));
+      return { ...reqRow, documents: docs };
+    }));
+
+    return new Response(JSON.stringify({ requests }), {
       status: 200, headers: { ...cors, 'Content-Type': 'application/json' },
     });
   } catch (err) {

@@ -1,0 +1,171 @@
+import React, { useState } from 'react';
+import {
+  View, Text, TextInput, TouchableOpacity, ScrollView,
+  StyleSheet, SafeAreaView, StatusBar, ActivityIndicator, Alert,
+  KeyboardAvoidingView, Platform,
+} from 'react-native';
+import { supabase } from '../lib/supabase';
+
+const C = {
+  bg: '#080a09', bg2: '#0f1210', surface: '#1d221d', border: 'rgba(255,255,255,0.10)',
+  text: '#eef2ee', muted: '#7a8a7a', faint: '#2e382e', green: '#72e85c', red: '#e24b4b',
+};
+
+// Indian mobile: 10 digits, optional +91 / 0 prefix
+const isValidPhone = (p) => /^(\+?91|0)?[6-9]\d{9}$/.test((p || '').replace(/[\s-]/g, ''));
+const normalizePhone = (p) => {
+  const digits = (p || '').replace(/\D/g, '').slice(-10);
+  return digits ? `+91${digits}` : null;
+};
+
+export default function EditProfileScreen({ navigate, user, role, onProfileUpdated }) {
+  const [name,  setName]  = useState(user?.name || '');
+  const [phone, setPhone] = useState(user?.phone ? user.phone.replace(/^\+91/, '') : '');
+  const [city,  setCity]  = useState(user?.city || '');
+  const [saving, setSaving] = useState(false);
+
+  const [pw1, setPw1] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
+
+  const saveProfile = async () => {
+    if (!name.trim()) { Alert.alert('Name required', 'Please enter your name.'); return; }
+    if (phone && !isValidPhone(phone)) {
+      Alert.alert('Invalid phone', 'Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const normalized = phone ? normalizePhone(phone) : null;
+      const { data, error } = await supabase
+        .from('users')
+        .update({ name: name.trim(), phone: normalized, city: city.trim() || null })
+        .eq('id', user.id)
+        .select()
+        .single();
+      if (error) throw error;
+
+      // Keep the breeder row's public name/city in sync if one exists.
+      if (role === 'breeder') {
+        await supabase
+          .from('breeders')
+          .update({ name: name.trim(), city: city.trim() || null })
+          .eq('user_id', user.id);
+      }
+
+      onProfileUpdated?.(data);
+      Alert.alert('Saved', 'Your profile has been updated.', [
+        { text: 'OK', onPress: () => navigate('profile') },
+      ]);
+    } catch (err) {
+      Alert.alert('Could not save', err.message || 'Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const changePassword = async () => {
+    if (pw1.length < 6) { Alert.alert('Weak password', 'Password must be at least 6 characters.'); return; }
+    if (pw1 !== pw2)    { Alert.alert('Mismatch', 'The two passwords do not match.'); return; }
+    setPwSaving(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: pw1 });
+      if (error) throw error;
+      setPw1(''); setPw2('');
+      Alert.alert('Password changed', 'Your password has been updated.');
+    } catch (err) {
+      Alert.alert('Could not change password', err.message || 'Please try again.');
+    } finally {
+      setPwSaving(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={s.safe}>
+      <StatusBar barStyle="light-content" backgroundColor={C.bg} />
+      <View style={s.header}>
+        <TouchableOpacity style={s.backBtn} onPress={() => navigate('profile')}>
+          <Text style={s.backTxt}>←</Text>
+        </TouchableOpacity>
+        <Text style={s.headerTitle}>Edit Profile</Text>
+        <View style={{ width: 38 }} />
+      </View>
+
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={{ padding: 16 }} showsVerticalScrollIndicator={false}>
+
+          <Text style={s.section}>ACCOUNT</Text>
+          <View style={s.card}>
+            <Text style={s.label}>Email</Text>
+            <View style={[s.input, s.inputDisabled]}>
+              <Text style={s.inputDisabledTxt}>{user?.email}</Text>
+            </View>
+
+            <Text style={s.label}>Full name</Text>
+            <TextInput style={s.input} value={name} onChangeText={setName}
+              placeholder="Your name" placeholderTextColor={C.muted} maxLength={50} />
+
+            <Text style={s.label}>
+              Phone {role === 'breeder' ? <Text style={{ color: C.green }}>(shown to buyers who unlock you)</Text> : <Text style={s.optional}>(optional)</Text>}
+            </Text>
+            <View style={s.phoneRow}>
+              <View style={s.phonePrefix}><Text style={s.phonePrefixTxt}>+91</Text></View>
+              <TextInput style={[s.input, { flex: 1, marginBottom: 0 }]} value={phone}
+                onChangeText={setPhone} placeholder="10-digit mobile" placeholderTextColor={C.muted}
+                keyboardType="number-pad" maxLength={10} />
+            </View>
+
+            <Text style={[s.label, { marginTop: 16 }]}>
+              City {role === 'breeder' ? <Text style={{ color: C.green }}>(where buyers meet you)</Text> : <Text style={s.optional}>(optional)</Text>}
+            </Text>
+            <TextInput style={s.input} value={city} onChangeText={setCity}
+              placeholder="e.g. Pune" placeholderTextColor={C.muted} maxLength={40} />
+
+            <TouchableOpacity style={[s.saveBtn, saving && s.btnDisabled]} onPress={saveProfile} disabled={saving}>
+              {saving ? <ActivityIndicator color="#080a09" /> : <Text style={s.saveTxt}>Save Changes</Text>}
+            </TouchableOpacity>
+          </View>
+
+          <Text style={s.section}>CHANGE PASSWORD</Text>
+          <View style={s.card}>
+            <Text style={s.label}>New password</Text>
+            <TextInput style={s.input} value={pw1} onChangeText={setPw1}
+              placeholder="At least 6 characters" placeholderTextColor={C.muted}
+              secureTextEntry autoCapitalize="none" />
+            <Text style={s.label}>Confirm new password</Text>
+            <TextInput style={s.input} value={pw2} onChangeText={setPw2}
+              placeholder="Re-enter password" placeholderTextColor={C.muted}
+              secureTextEntry autoCapitalize="none" />
+            <TouchableOpacity style={[s.saveBtn, s.pwBtn, pwSaving && s.btnDisabled]} onPress={changePassword} disabled={pwSaving}>
+              {pwSaving ? <ActivityIndicator color="#080a09" /> : <Text style={s.saveTxt}>Update Password</Text>}
+            </TouchableOpacity>
+          </View>
+
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  safe:        { flex: 1, backgroundColor: C.bg },
+  header:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.07)' },
+  backBtn:     { width: 38, height: 38, borderRadius: 19, backgroundColor: C.surface, alignItems: 'center', justifyContent: 'center' },
+  backTxt:     { color: C.text, fontSize: 18 },
+  headerTitle: { color: C.text, fontSize: 17, fontWeight: '600' },
+  section:     { color: C.muted, fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginTop: 8, marginBottom: 10 },
+  card:        { backgroundColor: C.bg2, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)', padding: 16, marginBottom: 8 },
+  label:       { color: C.text, fontSize: 13, fontWeight: '600', marginBottom: 8 },
+  optional:    { color: C.muted, fontWeight: '400' },
+  input:       { backgroundColor: C.surface, borderRadius: 12, borderWidth: 1, borderColor: C.border, paddingHorizontal: 14, paddingVertical: 12, color: C.text, fontSize: 15, marginBottom: 16 },
+  inputDisabled:{ justifyContent: 'center', backgroundColor: '#14181400' },
+  inputDisabledTxt: { color: C.muted, fontSize: 15 },
+  phoneRow:    { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  phonePrefix: { backgroundColor: C.surface, borderRadius: 12, borderWidth: 1, borderColor: C.border, paddingHorizontal: 14, paddingVertical: 12 },
+  phonePrefixTxt: { color: C.text, fontSize: 15 },
+  saveBtn:     { backgroundColor: C.green, borderRadius: 12, paddingVertical: 15, alignItems: 'center', marginTop: 8 },
+  pwBtn:       { backgroundColor: C.green },
+  btnDisabled: { backgroundColor: C.faint },
+  saveTxt:     { color: '#080a09', fontSize: 15, fontWeight: '800' },
+});

@@ -5,8 +5,9 @@ import {
   KeyboardAvoidingView, Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import * as ImageManipulator from 'expo-image-manipulator';
 import { supabase } from '../lib/supabase';
+import { track } from '../lib/analytics';
+import { uploadImage } from '../lib/upload';
 
 const DOC_CATEGORIES = [
   { key: 'shop',    label: 'Shop / Kennel Photos',        icon: '🏠', desc: 'Photos of your shop or home kennel' },
@@ -15,31 +16,6 @@ const DOC_CATEGORIES = [
   { key: 'govid',   label: 'Government ID',                icon: '🪪', desc: 'Aadhaar, PAN, or any govt-issued ID' },
   { key: 'other',   label: 'Other Supporting Documents',   icon: '📁', desc: 'Any other proof — health certs, awards, etc.' },
 ];
-
-async function compressAndBase64(uri) {
-  const compressed = await ImageManipulator.manipulateAsync(
-    uri,
-    [{ resize: { width: 1080 } }],
-    { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG },
-  );
-  const resp   = await fetch(compressed.uri);
-  const blob   = await resp.blob();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(reader.result.split(',')[1]);
-    reader.onerror   = reject;
-    reader.readAsDataURL(blob);
-  });
-}
-
-async function uploadDoc(uri) {
-  const base64 = await compressAndBase64(uri);
-  const { data, error } = await supabase.functions.invoke('upload-image', {
-    body: { image: base64, filename: `verify_${Date.now()}.jpg` },
-  });
-  if (error || !data?.url) throw new Error(data?.error || 'Upload failed');
-  return data.url;
-}
 
 export default function GetVerifiedScreen({ navigate, user }) {
   const [photos,    setPhotos]    = useState([]); // [{ uri, category }]
@@ -89,29 +65,40 @@ export default function GetVerifiedScreen({ navigate, user }) {
         .from('breeders')
         .select('id')
         .eq('user_id', user?.id)
-        .single();
-      if (breederErr || !breederData) throw new Error('Could not find your breeder profile.');
+        .maybeSingle();
+      if (breederErr) throw breederErr;
+      if (!breederData) {
+        setUploading(false);
+        Alert.alert(
+          'Add a listing first',
+          'Publish your first pet listing to create your breeder profile, then you can get verified.',
+          [{ text: 'OK', onPress: () => navigate('addListing') }],
+        );
+        return;
+      }
 
-      // 2. Upload each document
-      const urls = [];
+      // 2. Upload each document to the private verification bucket
+      const paths = [];
       for (let i = 0; i < photos.length; i++) {
         setStep(`Uploading document ${i + 1} of ${photos.length}...`);
-        const url = await uploadDoc(photos[i].uri);
-        urls.push(url);
+        const path = await uploadImage({ uri: photos[i].uri, bucket: 'verification-docs', userId: user.id, prefix: 'doc' });
+        paths.push(path);
         setProgress(Math.round(((i + 1) / photos.length) * 80));
       }
 
-      // 3. Insert verification request
+      // 3. Insert verification request (stores private storage paths)
       setStep('Submitting application...');
       setProgress(90);
       const { error: insertErr } = await supabase
         .from('verification_requests')
         .insert({
           breeder_id: breederData.id,
-          documents:  urls,
+          documents:  paths,
           status:     'pending',
         });
       if (insertErr) throw insertErr;
+
+      track('verification_submitted', { documents: paths.length });
 
       setProgress(100);
       setUploading(false);

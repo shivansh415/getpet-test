@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, Dimensions, FlatList, SafeAreaView,
-  StatusBar, Image, Modal, TextInput, ActivityIndicator, Alert,
+  StatusBar, Image, Modal, TextInput, ActivityIndicator, Alert, Linking,
 } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { track } from '../lib/analytics';
 
 const { width } = Dimensions.get('window');
 
@@ -52,6 +53,10 @@ export default function ListingDetail({ listing, navigate, user }) {
   const [revBody,    setRevBody]    = useState('');
   const [revMet,     setRevMet]     = useState(true);
   const [revSaving,  setRevSaving]  = useState(false);
+
+  useEffect(() => {
+    if (pet.id) track('listing_view', { listing_id: pet.id, breeder_id: breederId, breed: pet.breed });
+  }, [pet.id]);
 
   useEffect(() => {
     if (!user?.id || !pet.id) return;
@@ -103,13 +108,14 @@ export default function ListingDetail({ listing, navigate, user }) {
         setFavId(null);
         const { error } = await supabase.from('favorites').delete().eq('id', oldId);
         if (error) setFavId(oldId);
+        else track('favorite_remove', { listing_id: pet.id });
       } else {
         const { data, error } = await supabase
           .from('favorites')
           .insert({ user_id: user.id, listing_id: pet.id })
           .select('id')
           .single();
-        if (!error && data) setFavId(data.id);
+        if (!error && data) { setFavId(data.id); track('favorite_add', { listing_id: pet.id, breed: pet.breed }); }
       }
     } finally {
       setFavBusy(false);
@@ -136,6 +142,7 @@ export default function ListingDetail({ listing, navigate, user }) {
         .select('id, buyer_id, rating, body, met_in_person, created_at, users ( name )')
         .single();
       if (error) throw error;
+      track('review_posted', { breeder_id: breederId, listing_id: pet.id, rating: revRating });
       setReviews(prev => [data, ...prev]);
       setShowReview(false);
       setRevBody('');
@@ -218,11 +225,13 @@ export default function ListingDetail({ listing, navigate, user }) {
           </View>
         </View>
 
-        {/* Viewing strip */}
-        <View style={s.viewStrip}>
-          <Text style={{ fontSize: 9, color: '#72e85c' }}>●</Text>
-          <Text style={s.viewTxt}>{pet.viewingCount || 12} people viewing right now</Text>
-        </View>
+        {/* Listing age strip */}
+        {pet.created_at && (
+          <View style={s.viewStrip}>
+            <Text style={{ fontSize: 9, color: '#72e85c' }}>●</Text>
+            <Text style={s.viewTxt}>Listed {relativeDate(pet.created_at)}</Text>
+          </View>
+        )}
 
         {/* Pet Info */}
         <View style={s.section}>
@@ -240,10 +249,16 @@ export default function ListingDetail({ listing, navigate, user }) {
               <View key={i} style={s.pill}><Text style={s.pillTxt}>{p}</Text></View>
             ))}
           </View>
-          <View style={s.healthBadge}>
-            <Text style={{ fontSize: 14 }}>✅</Text>
-            <Text style={s.healthTxt}>Health Certificate & Vaccination Records Available</Text>
-          </View>
+          {pet.health_cert_url ? (
+            <TouchableOpacity
+              style={s.healthBadge}
+              onPress={() => Linking.openURL(pet.health_cert_url)}
+              activeOpacity={0.8}
+            >
+              <Text style={{ fontSize: 14 }}>✅</Text>
+              <Text style={s.healthTxt}>Health Certificate available — tap to view</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         <View style={s.divider} />

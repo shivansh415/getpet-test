@@ -17,6 +17,7 @@ import ContactRevealed    from './src/screens/ContactRevealed';
 import BreederProfile     from './src/screens/BreederProfile';
 import AddListingScreen      from './src/screens/AddListingScreen';
 import GetVerifiedScreen     from './src/screens/GetVerifiedScreen';
+import EditProfileScreen     from './src/screens/EditProfileScreen';
 
 // ─── Bottom Tab Bars ──────────────────────────────────────────────────────────
 const BUYER_TABS = [
@@ -257,6 +258,15 @@ export default function App() {
         );
       case 'getVerified':
         return <GetVerifiedScreen navigate={navigate} user={user} />;
+      case 'editProfile':
+        return (
+          <EditProfileScreen
+            navigate={navigate}
+            user={user}
+            role={role}
+            onProfileUpdated={(row) => setProfile(row)}
+          />
+        );
       default:
         return null;
     }

@@ -132,6 +132,12 @@ export default function ProfileScreen({ navigate, user, role, onLogout, onSwitch
 
   const SETTINGS = [
     {
+      icon: '✏️',
+      label: 'Edit Profile',
+      sub: 'Name, phone, city & password',
+      onPress: () => navigate('editProfile'),
+    },
+    {
       icon: isBuyer ? '🏠' : '🐾',
       label: `Switch to ${isBuyer ? 'Breeder' : 'Buyer'} Mode`,
       sub: isBuyer ? 'List and manage your pets' : 'Browse pets as a buyer',

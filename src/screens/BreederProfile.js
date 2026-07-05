@@ -171,25 +171,31 @@ export default function BreederProfile({ listing, navigate, user }) {
 
         <View style={s.divider} />
 
-        {/* Badges */}
-        <View style={s.section}>
-          <Text style={s.secLabel}>BADGES</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {[
-              ...(breeder.verified ? [{ icon: '✓', label: 'ID Verified' }] : []),
-              { icon: '🐾', label: 'KCI Registered' },
-              { icon: '💉', label: 'Vaccination Docs' },
-              ...(avgRating >= 4.5 && reviewCount >= 3 ? [{ icon: '⭐', label: 'Top Rated' }] : []),
-            ].map((b, i) => (
-              <View key={i} style={s.badge}>
-                <Text style={{ fontSize: 13 }}>{b.icon}</Text>
-                <Text style={s.badgeTxt}>{b.label}</Text>
+        {/* Badges — only shown when backed by real data */}
+        {(() => {
+          const badges = [
+            ...(breeder.verified ? [{ icon: '✓', label: 'ID Verified' }] : []),
+            ...(avgRating >= 4.5 && reviewCount >= 3 ? [{ icon: '⭐', label: 'Top Rated' }] : []),
+            ...(reviewCount >= 10 ? [{ icon: '🤝', label: `${reviewCount} Buyers Served` }] : []),
+          ];
+          if (badges.length === 0) return null;
+          return (
+            <>
+              <View style={s.section}>
+                <Text style={s.secLabel}>BADGES</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {badges.map((b, i) => (
+                    <View key={i} style={s.badge}>
+                      <Text style={{ fontSize: 13 }}>{b.icon}</Text>
+                      <Text style={s.badgeTxt}>{b.label}</Text>
+                    </View>
+                  ))}
+                </View>
               </View>
-            ))}
-          </View>
-        </View>
-
-        <View style={s.divider} />
+              <View style={s.divider} />
+            </>
+          );
+        })()}
 
         {/* Active Listings */}
         <View style={s.section}>

@@ -2,27 +2,32 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, SafeAreaView, StatusBar, Image,
-  RefreshControl, ActivityIndicator,
+  RefreshControl, ActivityIndicator, Alert,
 } from 'react-native';
 import { supabase } from '../lib/supabase';
 
-const RECENT_ACTIVITY = [
-  { id: '1', action: 'Contact unlocked', pet: 'Max',   buyer: 'Ankit M.',  time: '2 hours ago', icon: '🔓' },
-  { id: '2', action: 'New review ⭐⭐⭐⭐⭐', pet: 'Rocky', buyer: 'Sonia R.',  time: '5 hours ago', icon: '⭐' },
-  { id: '3', action: 'Contact unlocked', pet: 'Bella', buyer: 'Dev K.',    time: '1 day ago',   icon: '🔓' },
-  { id: '4', action: '18 buyers viewed your profile', pet: '', buyer: '', time: 'Today',       icon: '👁️' },
-];
+function relativeTime(iso) {
+  if (!iso) return '';
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 1)   return 'Just now';
+  if (mins < 60)  return `${mins} min ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24)   return `${hrs} hour${hrs > 1 ? 's' : ''} ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7)   return `${days} day${days > 1 ? 's' : ''} ago`;
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
 
 export default function BreederHomeScreen({ navigate, user }) {
   const [activeTab,    setActiveTab]    = useState('active');
-  const [listings,     setListings]     = useState([]);
   const [allListings,  setAllListings]  = useState([]);
   const [breeder,      setBreeder]      = useState(null);
+  const [dash,         setDash]         = useState(null);
   const [loading,      setLoading]      = useState(true);
   const [refreshing,   setRefreshing]   = useState(false);
   const [verifyStatus, setVerifyStatus] = useState(null); // null | 'pending' | 'approved'
 
-  const avatarLetter = user?.name?.[0] || user?.phone?.slice(-2) || 'B';
+  const avatarLetter = user?.name?.[0]?.toUpperCase() || 'B';
 
   const fetchMyListings = useCallback(async () => {
     try {
@@ -30,12 +35,19 @@ export default function BreederHomeScreen({ navigate, user }) {
         .from('breeders')
         .select('id, name, verified, city, member_since')
         .eq('user_id', user?.id)
-        .single();
+        .maybeSingle();
 
+      // A breeder with no listings yet has no breeders row — that's fine.
       if (breederErr) throw breederErr;
       setBreeder(breederData);
 
-      // Check verification request status
+      if (!breederData) {
+        setAllListings([]);
+        setDash(null);
+        setVerifyStatus(null);
+        return;
+      }
+
       const { data: verReq } = await supabase
         .from('verification_requests')
         .select('status')
@@ -54,16 +66,15 @@ export default function BreederHomeScreen({ navigate, user }) {
       if (error) throw error;
       setAllListings(data || []);
 
-      const statusFilter = activeTab === 'active' ? 'available'
-        : activeTab === 'sold' ? 'sold' : 'draft';
-      setListings((data || []).filter(l => l.status === statusFilter));
+      const { data: dashData } = await supabase.rpc('get_breeder_dashboard');
+      setDash(dashData || null);
     } catch {
-      setListings([]);
+      setAllListings([]);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user?.id, activeTab]);
+  }, [user?.id]);
 
   useEffect(() => {
     setLoading(true);
@@ -72,7 +83,49 @@ export default function BreederHomeScreen({ navigate, user }) {
 
   const onRefresh = () => { setRefreshing(true); fetchMyListings(); };
 
+  // ── Listing management ──
+  const changeStatus = async (listing, status) => {
+    setAllListings(prev => prev.map(l => (l.id === listing.id ? { ...l, status } : l)));
+    const { error } = await supabase.from('listings').update({ status }).eq('id', listing.id);
+    if (error) { Alert.alert('Could not update', error.message); fetchMyListings(); }
+  };
+
+  const confirmDelete = (listing) => {
+    Alert.alert(
+      `Delete ${listing.name}?`,
+      'This permanently removes the listing. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            setAllListings(prev => prev.filter(l => l.id !== listing.id));
+            const { error } = await supabase.from('listings').delete().eq('id', listing.id);
+            if (error) { Alert.alert('Could not delete', error.message); fetchMyListings(); }
+          },
+        },
+      ],
+    );
+  };
+
+  const listingActions = (listing) => {
+    const opts = [];
+    if (listing.status === 'available') {
+      opts.push({ text: 'Mark as Sold', onPress: () => changeStatus(listing, 'sold') });
+      opts.push({ text: 'Move to Draft', onPress: () => changeStatus(listing, 'draft') });
+    } else {
+      opts.push({ text: 'Mark as Available', onPress: () => changeStatus(listing, 'available') });
+    }
+    opts.push({ text: 'Delete Listing', style: 'destructive', onPress: () => confirmDelete(listing) });
+    opts.push({ text: 'Cancel', style: 'cancel' });
+    Alert.alert(listing.name, 'Manage this listing', opts);
+  };
+
+  const statusFilter = activeTab === 'active' ? 'available'
+    : activeTab === 'sold' ? 'sold' : 'draft';
+  const listings    = allListings.filter(l => l.status === statusFilter);
   const activeCount = allListings.filter(l => l.status === 'available').length;
+  const recent      = dash?.recent || [];
 
   return (
     <SafeAreaView style={s.safe}>
@@ -139,10 +192,10 @@ export default function BreederHomeScreen({ navigate, user }) {
         {/* ── Stats ── */}
         <View style={s.statsRow}>
           {[
-            { label: 'Listings',  value: String(loading ? '…' : activeCount), icon: '📋', color: '#72e85c' },
-            { label: 'Views',     value: '284', icon: '👁️', color: '#72e85c' },
-            { label: 'Unlocks',   value: '12',  icon: '🔓', color: '#c8a84a' },
-            { label: 'Rating',    value: '4.9', icon: '⭐', color: '#c8a84a' },
+            { label: 'Listings', value: loading ? '…' : String(activeCount), icon: '📋', color: '#72e85c' },
+            { label: 'Views',    value: loading ? '…' : String(dash?.views ?? 0), icon: '👁️', color: '#72e85c' },
+            { label: 'Unlocks',  value: loading ? '…' : String(dash?.unlocks_total ?? 0), icon: '🔓', color: '#c8a84a' },
+            { label: 'Rating',   value: dash?.avg_rating ? String(dash.avg_rating) : '—', icon: '⭐', color: '#c8a84a' },
           ].map((st, i) => (
             <View key={i} style={s.statCard}>
               <Text style={s.statIcon}>{st.icon}</Text>
@@ -172,13 +225,15 @@ export default function BreederHomeScreen({ navigate, user }) {
         <View style={s.earningsCard}>
           <View style={{ flex: 1 }}>
             <Text style={s.earningsLabel}>THIS MONTH</Text>
-            <Text style={s.earningsVal}>12 unlocks</Text>
-            <Text style={s.earningsSub}>Buyers unlocked your contact 12 times</Text>
+            <Text style={s.earningsVal}>{dash?.unlocks_month ?? 0} unlock{(dash?.unlocks_month ?? 0) === 1 ? '' : 's'}</Text>
+            <Text style={s.earningsSub}>
+              {(dash?.unlocks_month ?? 0) > 0
+                ? `Buyers unlocked your contact ${dash.unlocks_month} time${dash.unlocks_month === 1 ? '' : 's'} this month`
+                : 'No unlocks yet this month — add more photos to attract buyers'}
+            </Text>
           </View>
           <View style={s.earningsRight}>
             <Text style={s.earningsEmoji}>📈</Text>
-            <Text style={s.earningsPct}>+33%</Text>
-            <Text style={s.earningsPctLbl}>vs last month</Text>
           </View>
         </View>
 
@@ -217,7 +272,7 @@ export default function BreederHomeScreen({ navigate, user }) {
             </View>
           )}
 
-          {!loading && activeTab === 'active' && listings.map(item => (
+          {!loading && listings.map(item => (
             <View key={item.id} style={s.listingRow}>
               <View style={s.listingImg}>
                 {item.photos?.[0] ? (
@@ -230,45 +285,27 @@ export default function BreederHomeScreen({ navigate, user }) {
                 <Text style={s.listingName}>{item.name} · {item.breed}</Text>
                 <Text style={s.listingPrice}>₹{(item.price || 0).toLocaleString()}</Text>
                 <View style={s.listingMeta}>
-                  <Text style={s.listingMetaTxt}>{item.is_new ? '✨ New' : '📋 Listed'}</Text>
+                  <Text style={s.listingMetaTxt}>
+                    {item.status === 'available' ? (item.is_new ? '✨ New' : '📋 Listed')
+                      : item.status === 'sold' ? '🏷️ Sold' : '📝 Draft'}
+                  </Text>
                 </View>
               </View>
-              <View style={s.activeBadge}>
-                <Text style={s.activeBadgeTxt}>Active</Text>
-              </View>
+              <TouchableOpacity style={s.manageBtn} onPress={() => listingActions(item)}>
+                <Text style={s.manageBtnTxt}>Manage</Text>
+              </TouchableOpacity>
             </View>
           ))}
 
-          {!loading && activeTab === 'active' && listings.length === 0 && (
-            <View style={s.emptyState}>
-              <Text style={{ fontSize: 32, marginBottom: 8 }}>📋</Text>
-              <Text style={s.emptyStateTxt}>No active listings yet</Text>
-              <Text style={[s.emptyStateTxt, { marginTop: 6, fontSize: 12 }]}>Tap "Add New Listing" to publish your first pet</Text>
-            </View>
-          )}
-
-          {!loading && activeTab !== 'active' && listings.map(item => (
-            <View key={item.id} style={s.listingRow}>
-              <View style={s.listingImg}>
-                {item.photos?.[0] ? (
-                  <Image source={{ uri: item.photos[0] }} style={s.listingPhoto} resizeMode="cover" />
-                ) : (
-                  <Text style={{ fontSize: 26 }}>{item.type === 'cat' ? '🐈' : '🐕'}</Text>
-                )}
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.listingName}>{item.name} · {item.breed}</Text>
-                <Text style={s.listingPrice}>₹{(item.price || 0).toLocaleString()}</Text>
-              </View>
-            </View>
-          ))}
-
-          {!loading && activeTab !== 'active' && listings.length === 0 && (
+          {!loading && listings.length === 0 && (
             <View style={s.emptyState}>
               <Text style={{ fontSize: 32, marginBottom: 8 }}>
-                {activeTab === 'sold' ? '🏷️' : '📝'}
+                {activeTab === 'active' ? '📋' : activeTab === 'sold' ? '🏷️' : '📝'}
               </Text>
               <Text style={s.emptyStateTxt}>No {activeTab} listings yet</Text>
+              {activeTab === 'active' && (
+                <Text style={[s.emptyStateTxt, { marginTop: 6, fontSize: 12 }]}>Tap "Add New Listing" to publish your first pet</Text>
+              )}
             </View>
           )}
         </View>
@@ -277,20 +314,29 @@ export default function BreederHomeScreen({ navigate, user }) {
         <View style={s.section}>
           <Text style={s.secTitle}>Recent Activity</Text>
           <View style={s.activityCard}>
-            {RECENT_ACTIVITY.map((a, i) => (
-              <View key={a.id} style={[s.activityRow, i < RECENT_ACTIVITY.length - 1 && s.activityBorder]}>
-                <View style={s.activityIconBox}>
-                  <Text style={{ fontSize: 15 }}>{a.icon}</Text>
-                </View>
+            {recent.length === 0 ? (
+              <View style={s.activityRow}>
+                <View style={s.activityIconBox}><Text style={{ fontSize: 15 }}>👋</Text></View>
                 <View style={{ flex: 1 }}>
-                  <Text style={s.activityAction}>
-                    {a.action}{a.pet ? ` · ${a.pet}` : ''}
-                  </Text>
-                  {a.buyer ? <Text style={s.activityBuyer}>{a.buyer}</Text> : null}
+                  <Text style={s.activityAction}>No activity yet</Text>
+                  <Text style={s.activityBuyer}>Unlocks and reviews will show up here</Text>
                 </View>
-                <Text style={s.activityTime}>{a.time}</Text>
               </View>
-            ))}
+            ) : (
+              recent.map((a, i) => (
+                <View key={i} style={[s.activityRow, i < recent.length - 1 && s.activityBorder]}>
+                  <View style={s.activityIconBox}>
+                    <Text style={{ fontSize: 15 }}>🔓</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.activityAction}>
+                      Contact unlocked{a.listing ? ` · ${a.listing}` : ''}
+                    </Text>
+                  </View>
+                  <Text style={s.activityTime}>{relativeTime(a.at)}</Text>
+                </View>
+              ))
+            )}
           </View>
         </View>
 
@@ -390,6 +436,8 @@ const s = StyleSheet.create({
   listingMetaTxt: { color: '#7a8a7a', fontSize: 11 },
   activeBadge:    { backgroundColor: 'rgba(114,232,92,0.10)', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: 'rgba(114,232,92,0.25)' },
   activeBadgeTxt: { color: '#72e85c', fontSize: 11, fontWeight: '600' },
+  manageBtn:      { backgroundColor: '#1d221d', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  manageBtnTxt:   { color: '#eef2ee', fontSize: 12, fontWeight: '600' },
 
   // Empty
   emptyState:     { alignItems: 'center', paddingVertical: 28 },

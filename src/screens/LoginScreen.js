@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
   StyleSheet, SafeAreaView, StatusBar,
-  KeyboardAvoidingView, Platform, ActivityIndicator,
+  KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
 } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { track } from '../lib/analytics';
 
 const C = {
   bg:       '#080a09',
@@ -50,9 +51,11 @@ export default function LoginScreen() {
       if (isSignup) {
         const { error } = await supabase.auth.signUp({ email: cleanEmail, password });
         if (error) throw error;
+        track('signup', { method: 'password' });
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
         if (error) throw error;
+        track('login', { method: 'password' });
       }
       // App.js reacts to the auth state change — nothing else to do here.
     } catch (err) {
@@ -64,6 +67,28 @@ export default function LoginScreen() {
       } else {
         setError(msg || 'Something went wrong. Please try again.');
       }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const forgotPassword = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!isValidEmail(cleanEmail)) {
+      setError('Enter your email above first, then tap "Forgot password".');
+      return;
+    }
+    setError('');
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail);
+      if (error) throw error;
+      Alert.alert(
+        'Check your email 📬',
+        `If an account exists for ${cleanEmail}, we've sent a link to reset your password. Open it, set a new password, then come back and sign in.`,
+      );
+    } catch (err) {
+      setError(err.message || 'Could not send reset email. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -152,6 +177,12 @@ export default function LoginScreen() {
               </TouchableOpacity>
             </View>
 
+            {!isSignup && (
+              <TouchableOpacity style={s.forgotBtn} onPress={forgotPassword} disabled={loading}>
+                <Text style={s.forgotTxt}>Forgot password?</Text>
+              </TouchableOpacity>
+            )}
+
             <Text style={s.legalTxt}>
               By continuing you agree to GetPet's Terms of Service and Privacy Policy
             </Text>
@@ -229,9 +260,11 @@ const s = StyleSheet.create({
   primaryBtnTxt:      { color: '#080a09', fontSize: 16, fontWeight: '800' },
 
   // Mode switch
-  switchRow:  { flexDirection: 'row', justifyContent: 'center', marginBottom: 14 },
+  switchRow:  { flexDirection: 'row', justifyContent: 'center', marginBottom: 10 },
   switchTxt:  { color: C.muted, fontSize: 13 },
   switchLink: { color: C.green, fontSize: 13, fontWeight: '600' },
+  forgotBtn:  { alignItems: 'center', marginBottom: 14 },
+  forgotTxt:  { color: C.muted, fontSize: 13, textDecorationLine: 'underline' },
 
   // Legal
   legalTxt: { color: C.faint, fontSize: 11, textAlign: 'center', lineHeight: 16 },

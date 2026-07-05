@@ -5,8 +5,9 @@ import {
   Image, ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import * as ImageManipulator from 'expo-image-manipulator';
 import { supabase } from '../lib/supabase';
+import { track } from '../lib/analytics';
+import { uploadImage } from '../lib/upload';
 
 const BREEDS_DOG = [
   'Golden Retriever', 'Labrador', 'French Bulldog', 'German Shepherd',
@@ -18,32 +19,6 @@ const BREEDS_CAT = [
   'Persian Cat', 'Maine Coon', 'Ragdoll', 'Siamese', 'Bengal',
   'British Shorthair', 'Scottish Fold', 'Russian Blue', 'Himalayan',
 ];
-
-// Upload a single photo via our Supabase Edge Function (keeps Cloudinary credentials server-side)
-async function uploadToCloudinary(uri) {
-  const compressed = await ImageManipulator.manipulateAsync(
-    uri,
-    [{ resize: { width: 1080 } }],
-    { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
-  );
-
-  // Convert local file URI to base64 so we can send it in JSON to the Edge Function
-  const response = await fetch(compressed.uri);
-  const blob     = await response.blob();
-  const base64   = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(reader.result.split(',')[1]);
-    reader.onerror   = reject;
-    reader.readAsDataURL(blob);
-  });
-
-  const { data, error } = await supabase.functions.invoke('upload-image', {
-    body: { image: base64, filename: `getpet_${Date.now()}.jpg` },
-  });
-
-  if (error || !data?.url) throw new Error(data?.error || error?.message || 'Upload failed');
-  return data.url;
-}
 
 export default function AddListingScreen({ navigate, user, onPublished }) {
   // Form fields
@@ -108,6 +83,19 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
   const handleSubmit = async () => {
     if (!validate()) return;
 
+    // Buyers who pay to unlock this breeder need a real phone + city to reach.
+    if (!user?.phone || !user?.city) {
+      Alert.alert(
+        'Complete your breeder profile',
+        'Add your phone number and city so buyers who unlock your contact can actually reach you.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Add details', onPress: () => navigate('editProfile') },
+        ],
+      );
+      return;
+    }
+
     setUploading(true);
     setProgress(0);
 
@@ -117,7 +105,7 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
       const photoUrls = [];
       for (let i = 0; i < photos.length; i++) {
         setUploadStep(`Uploading photo ${i + 1} of ${photos.length}...`);
-        const url = await uploadToCloudinary(photos[i]);
+        const url = await uploadImage({ uri: photos[i], bucket: 'listing-photos', userId: user.id, prefix: 'listing' });
         photoUrls.push(url);
         setProgress(Math.round(((i + 1) / photos.length) * 70));
       }
@@ -150,7 +138,7 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
             user_id:      user?.id,
             name:         user?.name || 'Breeder',
             verified:     false,
-            city:         'India',
+            city:         user?.city || null,
             member_since: new Date().getFullYear(),
           })
           .select('id')
@@ -178,6 +166,8 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
         });
 
       if (listingErr) throw listingErr;
+
+      track('listing_created', { breed, type: petType, price: parseInt(price.replace(/[^0-9]/g, ''), 10) || 0 });
 
       setProgress(100);
       setUploading(false);

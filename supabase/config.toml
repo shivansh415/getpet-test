@@ -1,14 +1,42 @@
 # Supabase local/dev config — used by Supabase CLI for deploy
 project_id = "hhtjeellmolekjxyfqku"
 
+# Buyer-facing functions: gateway requires a valid JWT; the function code
+# additionally requires a real user token (not the anon key).
 [functions.verify-payment]
-verify_jwt = false
+verify_jwt = true
 entrypoint = './functions/verify-payment/index.js'
 
+[functions.create-order]
+verify_jwt = true
+entrypoint = './functions/create-order/index.js'
+
 [functions.unlock-contact]
-verify_jwt = false
+verify_jwt = true
 entrypoint = './functions/unlock-contact/index.js'
 
 [functions.get-breeder-location]
-verify_jwt = false
+verify_jwt = true
 entrypoint = './functions/get-breeder-location/index.js'
+
+# Admin functions: authenticated by ADMIN_PASSWORD in the body (called from
+# the static admin dashboard without a Supabase session).
+[functions.admin-get-requests]
+verify_jwt = false
+entrypoint = './functions/admin-get-requests/index.ts'
+
+[functions.admin-verify-breeder]
+verify_jwt = false
+entrypoint = './functions/admin-verify-breeder/index.ts'
+
+[functions.admin-get-reports]
+verify_jwt = false
+entrypoint = './functions/admin-get-reports/index.ts'
+
+[functions.admin-moderate]
+verify_jwt = false
+entrypoint = './functions/admin-moderate/index.ts'
+
+[functions.admin-get-stats]
+verify_jwt = false
+entrypoint = './functions/admin-get-stats/index.ts'

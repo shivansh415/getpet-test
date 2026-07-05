@@ -286,28 +286,17 @@
   </div>
 
   <div class="tabs">
-    <button class="tab active" onclick="switchTab('pending', this)">⏳ Pending</button>
+    <button class="tab active" onclick="switchTab('overview', this)">📊 Overview</button>
+    <button class="tab"        onclick="switchTab('pending', this)">⏳ Pending</button>
     <button class="tab"        onclick="switchTab('approved', this)">✓ Approved</button>
     <button class="tab"        onclick="switchTab('rejected', this)">✗ Rejected</button>
+    <button class="tab"        onclick="switchTab('reports', this)">🚩 Reports</button>
   </div>
 
   <div class="content">
-    <div class="stats-row" id="stats-row" style="display:none">
-      <div class="stat-card">
-        <div class="stat-val" id="stat-pending">–</div>
-        <div class="stat-lbl">Pending Review</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-val" id="stat-approved" style="color:var(--green)">–</div>
-        <div class="stat-lbl">Verified Breeders</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-val" id="stat-rejected" style="color:var(--red)">–</div>
-        <div class="stat-lbl">Rejected</div>
-      </div>
-    </div>
-
-    <div id="requests-container"></div>
+    <div id="overview-container"></div>
+    <div id="requests-container" style="display:none"></div>
+    <div id="reports-container" style="display:none"></div>
   </div>
 </div>
 
@@ -359,8 +348,7 @@
       sessionStorage.setItem('gpAdminKey', key);
       document.getElementById('login-screen').style.display = 'none';
       document.getElementById('dashboard').style.display    = 'block';
-      await loadStats();
-      await loadRequests('pending');
+      await loadOverview();
     } catch (e) {
       secretKey       = '';
       err.textContent = e.message || 'Login failed.';
@@ -377,32 +365,62 @@
     document.getElementById('secret-key').value = '';
   }
 
-  // ── STATS ────────────────────────────────────────────────────────────────────
-  async function loadStats() {
-    const [p, a, r] = await Promise.all([
-      callFn('admin-get-requests', { status: 'pending'  }),
-      callFn('admin-get-requests', { status: 'approved' }),
-      callFn('admin-get-requests', { status: 'rejected' }),
-    ]);
-    allCounts = {
-      pending:  (p.requests || []).length,
-      approved: (a.requests || []).length,
-      rejected: (r.requests || []).length,
-    };
-    document.getElementById('stat-pending').textContent  = allCounts.pending;
-    document.getElementById('stat-approved').textContent = allCounts.approved;
-    document.getElementById('stat-rejected').textContent = allCounts.rejected;
-    document.getElementById('pending-count').textContent = `${allCounts.pending} Pending`;
-    document.getElementById('stats-row').style.display   = 'flex';
+  // ── CONTAINER ROUTING ────────────────────────────────────────────────────────
+  function showContainer(id) {
+    ['overview-container', 'requests-container', 'reports-container'].forEach(c => {
+      document.getElementById(c).style.display = (c === id) ? 'block' : 'none';
+    });
+  }
+
+  async function switchTab(tab, el) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    el.classList.add('active');
+    currentTab = tab;
+    if (tab === 'overview')      { showContainer('overview-container'); await loadOverview(); }
+    else if (tab === 'reports')  { showContainer('reports-container');  await loadReports(); }
+    else                         { showContainer('requests-container'); await loadRequests(tab); }
+  }
+
+  // ── OVERVIEW (metrics) ───────────────────────────────────────────────────────
+  async function loadOverview() {
+    showContainer('overview-container');
+    const c = document.getElementById('overview-container');
+    c.innerHTML = '<div class="spinner"></div>';
+    const data = await callFn('admin-get-stats', {});
+    if (data.error) { c.innerHTML = `<div class="empty-state"><div class="icon">⚠️</div><p>${data.error}</p></div>`; return; }
+    const s = data.stats || {};
+    document.getElementById('pending-count').textContent = `${s.pending_verifications || 0} Pending`;
+
+    const metric = (val, lbl, color) =>
+      `<div class="stat-card"><div class="stat-val" style="color:${color || 'var(--blue)'}">${val}</div><div class="stat-lbl">${lbl}</div></div>`;
+
+    c.innerHTML = `
+      <p class="section-label">USERS</p>
+      <div class="stats-row">
+        ${metric(s.total_users ?? 0, 'Total Users')}
+        ${metric(s.buyers ?? 0, 'Buyers', 'var(--green)')}
+        ${metric(s.breeders ?? 0, 'Breeders', 'var(--gold)')}
+        ${metric(s.signups_7d ?? 0, 'New (7 days)')}
+        ${metric(s.dau ?? 0, 'Active Today')}
+      </div>
+      <p class="section-label">MARKETPLACE</p>
+      <div class="stats-row">
+        ${metric(s.listings_available ?? 0, 'Live Listings', 'var(--green)')}
+        ${metric(s.listings_sold ?? 0, 'Sold')}
+        ${metric(s.listings_removed ?? 0, 'Removed', 'var(--red)')}
+        ${metric(s.pending_verifications ?? 0, 'Pending Verifications', 'var(--gold)')}
+      </div>
+      <p class="section-label">REVENUE & ENGAGEMENT</p>
+      <div class="stats-row">
+        ${metric('₹' + (s.revenue_inr ?? 0).toLocaleString('en-IN'), 'Total Revenue', 'var(--green)')}
+        ${metric(s.active_subscriptions ?? 0, 'Active Subscriptions')}
+        ${metric(s.unlocks_total ?? 0, 'Contacts Unlocked', 'var(--gold)')}
+        ${metric(s.unlocks_7d ?? 0, 'Unlocks (7 days)')}
+        ${metric(s.open_reports ?? 0, 'Open Reports', 'var(--red)')}
+      </div>`;
   }
 
   // ── REQUESTS ─────────────────────────────────────────────────────────────────
-  async function switchTab(status, el) {
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-    el.classList.add('active');
-    currentTab = status;
-    await loadRequests(status);
-  }
 
   async function loadRequests(status) {
     const container = document.getElementById('requests-container');
@@ -502,8 +520,66 @@
         action === 'approve' ? 'success' : 'error'
       );
 
-      await loadStats();
       await loadRequests(currentTab);
+    } catch (e) {
+      showToast(e.message || 'Action failed', 'error');
+    }
+  }
+
+  // ── REPORTS & MODERATION ─────────────────────────────────────────────────────
+  async function loadReports() {
+    showContainer('reports-container');
+    const c = document.getElementById('reports-container');
+    c.innerHTML = '<div class="spinner"></div>';
+    const data = await callFn('admin-get-reports', {});
+    if (data.error) { c.innerHTML = `<div class="empty-state"><div class="icon">⚠️</div><p>${data.error}</p></div>`; return; }
+    const reports = data.reports || [];
+    if (reports.length === 0) {
+      c.innerHTML = `<div class="empty-state"><div class="icon">✅</div><p>No open reports</p></div>`;
+      return;
+    }
+    const label = `<p class="section-label">OPEN REPORTS (${reports.length})</p>`;
+    c.innerHTML = label + reports.map(buildReportCard).join('');
+  }
+
+  function buildReportCard(rep) {
+    const l = rep.listings || {};
+    const b = l.breeders || {};
+    const reporter = rep.users || {};
+    const removed = l.status === 'removed';
+    const listingId = l.id || '';
+    return `
+      <div class="request-card">
+        <div class="card-header" style="cursor:default">
+          <div class="breeder-avatar">🚩</div>
+          <div class="breeder-info">
+            <div class="breeder-name">${l.name || 'Listing removed'} ${l.breed ? '· ' + l.breed : ''}</div>
+            <div class="breeder-meta">Breeder: ${b.name || 'N/A'} · Reported by ${reporter.name || reporter.email || 'a user'}</div>
+            <div class="breeder-date">${rep.reason || 'No reason given'} · ${formatDate(rep.created_at)}</div>
+          </div>
+          <span class="status-badge ${removed ? 'status-rejected' : 'status-pending'}">${removed ? 'Removed' : 'Live'}</span>
+        </div>
+        <div class="card-body open">
+          <div class="action-row">
+            ${listingId && !removed
+              ? `<button class="reject-btn" onclick="moderate('remove_listing', '${listingId}', null)">🚫 Remove Listing</button>`
+              : listingId && removed
+                ? `<button class="approve-btn" style="background:var(--green)" onclick="moderate('restore_listing', '${listingId}', null)">↩ Restore Listing</button>`
+                : ''}
+            <button class="approve-btn" onclick="moderate('dismiss_report', null, '${rep.id}')">Dismiss Report</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  async function moderate(action, listingId, reportId) {
+    const labels = { remove_listing: 'Remove this listing', restore_listing: 'Restore this listing', dismiss_report: 'Dismiss this report' };
+    if (!confirm(`${labels[action]}?`)) return;
+    try {
+      const data = await callFn('admin-moderate', { action, listing_id: listingId, report_id: reportId });
+      if (data.error) throw new Error(data.error);
+      showToast('✓ Done', 'success');
+      await loadReports();
     } catch (e) {
       showToast(e.message || 'Action failed', 'error');
     }

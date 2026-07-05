@@ -10,13 +10,23 @@ const cors = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+function timingSafeEqual(a: string, b: string) {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a), bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let result = 0;
+  for (let i = 0; i < ab.length; i++) result |= ab[i] ^ bb[i];
+  return result === 0;
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   try {
     const { admin_password, breeder_id, request_id, action = 'approve' } = await req.json();
 
-    if (admin_password !== ADMIN_PASSWORD) {
+    if (!admin_password || !timingSafeEqual(admin_password, ADMIN_PASSWORD)) {
+      await new Promise((r) => setTimeout(r, 1000));
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
       });

@@ -41,27 +41,48 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const {
-      razorpay_order_id,
-      razorpay_payment_id,
-      razorpay_signature,
-      plan,
-      user_id,
-    } = await req.json();
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL'),
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'),
+    );
 
-    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature || !plan || !user_id) {
+    const token = (req.headers.get('Authorization') || '').replace('Bearer ', '');
+    const { data: userData, error: authError } = await supabase.auth.getUser(token);
+    if (authError || !userData?.user) {
+      return Response.json(
+        { success: false, error: 'Not signed in' },
+        { status: 401, headers: corsHeaders },
+      );
+    }
+    const user_id = userData.user.id;
+
+    // Plan and amount come from OUR payments record created in create-order,
+    // never from the client.
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = await req.json();
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return Response.json(
         { success: false, error: 'Missing required fields' },
         { status: 400, headers: corsHeaders },
       );
     }
 
-    const contactsRemaining = PLAN_CONTACTS[plan.toLowerCase()];
-    if (contactsRemaining === undefined) {
+    const { data: payment, error: paymentError } = await supabase
+      .from('payments')
+      .select('id, plan, status')
+      .eq('razorpay_order_id', razorpay_order_id)
+      .eq('user_id', user_id)
+      .maybeSingle();
+
+    if (paymentError || !payment) {
       return Response.json(
-        { success: false, error: 'Invalid plan' },
-        { status: 400, headers: corsHeaders },
+        { success: false, error: 'Unknown payment order' },
+        { status: 404, headers: corsHeaders },
       );
+    }
+
+    // Idempotent: replaying a processed payment changes nothing.
+    if (payment.status === 'paid') {
+      return Response.json({ success: true, already_processed: true }, { headers: corsHeaders });
     }
 
     const razorpaySecret = Deno.env.get('RAZORPAY_SECRET');
@@ -84,20 +105,31 @@ Deno.serve(async (req) => {
       );
     }
 
+    // Mark paid first (unique payment_id + status guard blocks double-processing).
+    const { data: marked, error: markError } = await supabase
+      .from('payments')
+      .update({
+        status: 'paid',
+        razorpay_payment_id,
+        paid_at: new Date().toISOString(),
+      })
+      .eq('id', payment.id)
+      .eq('status', 'created')
+      .select('id');
+
+    if (markError || !marked || marked.length === 0) {
+      return Response.json({ success: true, already_processed: true }, { headers: corsHeaders });
+    }
+
+    const contactsRemaining = PLAN_CONTACTS[payment.plan] ?? 3;
     const resetDate = new Date();
     resetDate.setDate(resetDate.getDate() + 30);
-    const reset_date = resetDate.toISOString().split('T')[0];
-
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL'),
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'),
-    );
 
     const { error: insertError } = await supabase.from('subscriptions').insert({
       user_id,
-      plan: plan.toLowerCase(),
+      plan: payment.plan,
       contacts_remaining: contactsRemaining,
-      reset_date,
+      reset_date: resetDate.toISOString().split('T')[0],
     });
 
     if (insertError) {

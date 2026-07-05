@@ -7,37 +7,47 @@ import { supabase } from '../lib/supabase';
 
 export default function ContactRevealed({ listing, navigate, user }) {
   const [metInPerson, setMetInPerson] = useState(false);
-  const [location,    setLocation]    = useState(null);
-  const [locLoading,  setLocLoading]  = useState(true);
-  const [locError,    setLocError]    = useState(null);
+  const [contact,     setContact]     = useState(null); // { phone, city, lat, lng }
+  const [loading,     setLoading]     = useState(true);
+  const [loadError,   setLoadError]   = useState(null);
   const pet = listing || {};
 
   const breederId = pet.breeders?.id || pet.breeder_id || pet.breederId;
 
   useEffect(() => {
     if (!user?.id || !breederId) {
-      setLocLoading(false);
-      setLocError('Location unavailable');
+      setLoading(false);
+      setLoadError('Contact unavailable');
       return;
     }
 
     (async () => {
       try {
+        // Phone + exact location come from the unlock-gated edge function only.
         const { data, error } = await supabase.functions.invoke('get-breeder-location', {
-          body: { buyer_id: user.id, breeder_id: breederId },
+          body: { breeder_id: breederId },
         });
 
         if (error) throw new Error(error.message);
         if (data?.error) throw new Error(data.error);
 
-        setLocation({ lat: data.exact_lat, lng: data.exact_lng });
+        setContact({
+          phone: data.phone || null,
+          city:  data.city || null,
+          lat:   data.exact_lat,
+          lng:   data.exact_lng,
+        });
       } catch (err) {
-        setLocError(err.message || 'Could not load location');
+        setLoadError(err.message || 'Could not load contact details');
       } finally {
-        setLocLoading(false);
+        setLoading(false);
       }
     })();
   }, [user?.id, breederId]);
+
+  const phone      = contact?.phone || null;
+  const phoneClean = phone ? phone.replace(/\D/g, '') : null;
+  const location   = (contact?.lat != null && contact?.lng != null) ? { lat: contact.lat, lng: contact.lng } : null;
 
   const openMaps = () => {
     if (!location) return;
@@ -70,10 +80,10 @@ export default function ContactRevealed({ listing, navigate, user }) {
 
         {/* Pet summary */}
         <View style={s.petSummary}>
-          <Text style={{ fontSize: 32 }}>{pet.emoji}</Text>
+          <Text style={{ fontSize: 32 }}>{pet.type === 'cat' ? '🐈' : '🐕'}</Text>
           <View style={{ flex: 1 }}>
             <Text style={s.petSummaryName}>{pet.name} · {pet.breed}</Text>
-            <Text style={s.petSummaryCity}>📍 {pet.city || pet.breeders?.city}</Text>
+            <Text style={s.petSummaryCity}>📍 {contact?.city || pet.breeders?.city || pet.city || ''}</Text>
           </View>
         </View>
 
@@ -83,11 +93,14 @@ export default function ContactRevealed({ listing, navigate, user }) {
             <View style={s.contactIcon}><Text style={{ fontSize: 20 }}>📞</Text></View>
             <View style={{ flex: 1 }}>
               <Text style={s.contactLabel}>Phone</Text>
-              <Text style={s.contactValue}>{pet.breederPhone || pet.breeders?.users?.phone || '+91 98765 43210'}</Text>
+              <Text style={s.contactValue}>
+                {loading ? 'Loading…' : (phone || 'Not provided')}
+              </Text>
             </View>
             <TouchableOpacity
-              style={s.contactBtn}
-              onPress={() => Linking.openURL(`tel:${pet.breederPhone || pet.breeders?.users?.phone || '+919876543210'}`)}
+              style={[s.contactBtn, !phoneClean && { opacity: 0.4 }]}
+              disabled={!phoneClean}
+              onPress={() => Linking.openURL(`tel:${phoneClean}`)}
             >
               <Text style={s.contactBtnTxt}>Call</Text>
             </TouchableOpacity>
@@ -97,19 +110,27 @@ export default function ContactRevealed({ listing, navigate, user }) {
             <View style={s.contactIcon}><Text style={{ fontSize: 20 }}>💬</Text></View>
             <View style={{ flex: 1 }}>
               <Text style={s.contactLabel}>WhatsApp</Text>
-              <Text style={s.contactValue}>{pet.breederPhone || pet.breeders?.users?.phone || '+91 98765 43210'}</Text>
+              <Text style={s.contactValue}>
+                {loading ? 'Loading…' : (phone || 'Not provided')}
+              </Text>
             </View>
             <TouchableOpacity
-              style={[s.contactBtn, s.whatsappBtn]}
+              style={[s.contactBtn, s.whatsappBtn, !phoneClean && { opacity: 0.4 }]}
+              disabled={!phoneClean}
               onPress={() => {
-                const phone = (pet.breederPhone || pet.breeders?.users?.phone || '+919876543210').replace(/\D/g, '');
-                Linking.openURL(`https://wa.me/${phone}?text=Hi%2C%20I%20found%20your%20listing%20on%20GetPet%20for%20${encodeURIComponent(pet.name || 'your pet')}%20and%20I%27m%20interested!`);
+                Linking.openURL(`https://wa.me/${phoneClean}?text=Hi%2C%20I%20found%20your%20listing%20on%20GetPet%20for%20${encodeURIComponent(pet.name || 'your pet')}%20and%20I%27m%20interested!`);
               }}
             >
               <Text style={s.contactBtnTxt}>Chat</Text>
             </TouchableOpacity>
           </View>
         </View>
+
+        {!loading && !phone && (
+          <Text style={s.noPhoneHint}>
+            This breeder hasn't added a phone number yet. Their exact location is available below.
+          </Text>
+        )}
 
         {/* Map unlocked */}
         <View style={s.mapCard}>
@@ -124,7 +145,7 @@ export default function ContactRevealed({ listing, navigate, user }) {
             </TouchableOpacity>
           </View>
           <View style={s.mapPlaceholder}>
-            {locLoading ? (
+            {loading ? (
               <>
                 <ActivityIndicator color="#72e85c" size="small" />
                 <Text style={{ color: '#7a8a7a', fontSize: 11, marginTop: 8 }}>Loading exact location...</Text>
@@ -137,7 +158,7 @@ export default function ContactRevealed({ listing, navigate, user }) {
                 <Text style={{ color: '#7a8a7a', fontSize: 11, marginTop: 4 }}>Tap "Open in Maps" to get directions</Text>
               </>
             ) : (
-              <Text style={{ color: '#7a8a7a', fontSize: 12 }}>{locError || 'Location locked'}</Text>
+              <Text style={{ color: '#7a8a7a', fontSize: 12 }}>{loadError || 'This breeder hasn\'t set an exact location yet'}</Text>
             )}
           </View>
         </View>
@@ -195,6 +216,7 @@ const s = StyleSheet.create({
   whatsappBtn:   { backgroundColor: '#25d366' },
   contactBtnTxt: { color: '#080a09', fontSize: 13, fontWeight: '700' },
   contactDivider:{ height: 1, backgroundColor: 'rgba(255,255,255,0.06)', marginHorizontal: 16 },
+  noPhoneHint:   { color: '#7a8a7a', fontSize: 12, lineHeight: 18, marginBottom: 14, paddingHorizontal: 4 },
   mapCard:       { width: '100%', backgroundColor: '#0f1210', borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)', padding: 14, marginBottom: 14 },
   mapHeader:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   mapTitle:      { color: '#eef2ee', fontSize: 14, fontWeight: '600' },

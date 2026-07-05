@@ -5,6 +5,7 @@ import {
   Image, ActivityIndicator,
 } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { track } from '../lib/analytics';
 
 const { width } = Dimensions.get('window');
 const CARD_W = (width - 52) / 2;
@@ -91,6 +92,8 @@ export default function SearchScreen({ navigate }) {
             placeholderTextColor="#7a8a7a"
             value={query}
             onChangeText={t => { setQuery(t); setSearched(true); }}
+            onSubmitEditing={() => { if (query.trim()) track('search', { query: query.trim(), results: results.length }); }}
+            returnKeyType="search"
             autoFocus={false}
           />
           {query.length > 0 && (
