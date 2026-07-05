@@ -3,32 +3,25 @@ import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, SafeAreaView, StatusBar, TextInput, KeyboardAvoidingView, Platform,
 } from 'react-native';
+import { supabase } from '../lib/supabase';
+import { track } from '../lib/analytics';
 
 const QUICK_PROMPTS = [
   'How does GetPet work?',
   'How do I unlock a contact?',
-  'Is this breeder verified?',
+  'How does verification work?',
   'What breeds are available?',
   'How do subscriptions work?',
   'Is it safe to buy here?',
 ];
 
-const BOT_REPLIES = {
-  'How does GetPet work?': 'GetPet connects you with verified dog and cat breeders near you. Browse listings for free, then subscribe to unlock breeder contact details (phone & WhatsApp). We never handle the pet transaction — we just make the connection safe and easy! 🐾',
-  'How do I unlock a contact?': 'Tap any listing you like, then tap the "🔓 Unlock" button at the bottom. You\'ll be taken to our subscription plans starting at just ₹199/month. Once subscribed, the breeder\'s phone, WhatsApp and exact location are revealed instantly!',
-  'Is this breeder verified?': 'Great question! Verified breeders show a green ✓ Verified badge. They\'ve submitted a Government ID and pet photos/videos which are checked by our team. Unverified breeders can still list but won\'t have the badge.',
-  'What breeds are available?': 'We have dogs and cats! Popular dog breeds include Golden Retrievers, Labradors, French Bulldogs, German Shepherds, Shih Tzus and more. For cats: Maine Coons, Persians, Ragdolls, and more. New litters are added daily! 🐕🐈',
-  'How do subscriptions work?': 'Plans start at ₹199/month for 3 contacts, up to ₹1,999/month for unlimited. Each "contact" is one breeder unlock — you get their phone, WhatsApp and location. Contacts reset monthly. Once unlocked, a contact is yours permanently even if your plan lapses!',
-  'Is it safe to buy here?': 'We take safety seriously! All breeders are ID-verified, listings are checked for stolen photos, and we show you safe meeting tips before every unlock. Always meet in a public place first, verify papers, and never transfer money before meeting. 🛡️',
-};
-
-const DEFAULT_REPLY = "Thanks for your question! I'm GetPet's AI support assistant. I can help you with how the app works, subscription plans, breeder verification, and more. Could you rephrase your question or choose one of the quick options above? 😊";
+const FALLBACK_REPLY = "Sorry, I'm having trouble reaching the assistant right now. In the meantime: browse listings free, then tap 🔓 Unlock on a listing to subscribe and reveal the breeder's contact. Plans start at ₹199. Please try again in a moment! 🐾";
 
 const INITIAL_MESSAGES = [
   {
     id: '0',
     from: 'bot',
-    text: 'Hi! 👋 I\'m GetPet\'s AI support assistant. I can help you find your perfect pet, understand how the app works, or answer any questions. What would you like to know?',
+    text: 'Hi! 👋 I\'m GetPet\'s AI support assistant. I can help you understand how the app works, plans and verification, safety, or choosing a pet. What would you like to know?',
     time: 'Just now',
   },
 ];
@@ -39,30 +32,31 @@ export default function AIChatScreen() {
   const [typing,   setTyping]   = useState(false);
   const scrollRef  = useRef(null);
 
-  const sendMessage = (text) => {
-    if (!text.trim()) return;
-    const userMsg = {
-      id:   Date.now().toString(),
-      from: 'user',
-      text: text.trim(),
-      time: 'Just now',
-    };
-    setMessages(prev => [...prev, userMsg]);
+  const scrollDown = () => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
+
+  const sendMessage = async (text) => {
+    if (!text.trim() || typing) return;
+    const userMsg = { id: Date.now().toString(), from: 'user', text: text.trim(), time: 'Just now' };
+    const history = [...messages, userMsg];
+    setMessages(history);
     setInput('');
     setTyping(true);
-    setTimeout(() => {
-      const reply = BOT_REPLIES[text.trim()] || DEFAULT_REPLY;
-      const botMsg = {
-        id:   (Date.now() + 1).toString(),
-        from: 'bot',
-        text: reply,
-        time: 'Just now',
-      };
-      setMessages(prev => [...prev, botMsg]);
-      setTyping(false);
-      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
-    }, 1000 + Math.random() * 600);
-    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
+    scrollDown();
+    track('ai_chat_message', { length: text.trim().length });
+
+    let reply = FALLBACK_REPLY;
+    try {
+      const { data, error } = await supabase.functions.invoke('ai-chat', {
+        body: { messages: history.map(m => ({ from: m.from, text: m.text })) },
+      });
+      if (!error && data?.reply) reply = data.reply;
+    } catch (e) {
+      // keep the fallback reply
+    }
+
+    setMessages(prev => [...prev, { id: (Date.now() + 1).toString(), from: 'bot', text: reply, time: 'Just now' }]);
+    setTyping(false);
+    scrollDown();
   };
 
   return (
@@ -76,7 +70,7 @@ export default function AIChatScreen() {
         </View>
         <View style={{ flex: 1 }}>
           <Text style={s.botName}>GetPet Assistant</Text>
-          <Text style={s.botStatus}>🟢 Online · Replies instantly</Text>
+          <Text style={s.botStatus}>🟢 Online · AI assistant</Text>
         </View>
       </View>
 

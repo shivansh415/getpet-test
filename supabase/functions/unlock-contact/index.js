@@ -5,6 +5,19 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+async function sendPush(supabase, userIds, title, body, data = {}) {
+  try {
+    const { data: tokens } = await supabase.from('push_tokens').select('token').in('user_id', userIds);
+    const messages = (tokens || []).map((t) => ({ to: t.token, title, body, data, sound: 'default' }));
+    if (messages.length === 0) return;
+    await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(messages),
+    });
+  } catch (_) { /* push is best-effort */ }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -99,6 +112,15 @@ Deno.serve(async (req) => {
         { success: false, error: insertError.message },
         { status: 500, headers: corsHeaders },
       );
+    }
+
+    // Notify the breeder that a buyer unlocked their contact.
+    const { data: breeder } = await supabase
+      .from('breeders').select('user_id').eq('id', breeder_id).maybeSingle();
+    if (breeder?.user_id) {
+      await sendPush(supabase, [breeder.user_id], 'New buyer unlocked your contact 🔓',
+        'A buyer just unlocked your contact on GetPet. They may reach out soon.',
+        { type: 'unlock' });
     }
 
     return Response.json(

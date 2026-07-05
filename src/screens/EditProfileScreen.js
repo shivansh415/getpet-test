@@ -19,7 +19,7 @@ const normalizePhone = (p) => {
   return digits ? `+91${digits}` : null;
 };
 
-export default function EditProfileScreen({ navigate, user, role, onProfileUpdated }) {
+export default function EditProfileScreen({ navigate, user, role, onProfileUpdated, onAccountDeleted }) {
   const [name,  setName]  = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone ? user.phone.replace(/^\+91/, '') : '');
   const [city,  setCity]  = useState(user?.city || '');
@@ -120,6 +120,30 @@ export default function EditProfileScreen({ navigate, user, role, onProfileUpdat
 
   const isStrongPw = (p) => p.length >= 8 && /[a-z]/.test(p) && /[A-Z]/.test(p) && /\d/.test(p);
 
+  const deleteAccount = () => {
+    Alert.alert(
+      'Delete account?',
+      'This permanently deletes your account, listings, subscriptions and all your data. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete forever',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const { data, error } = await supabase.functions.invoke('delete-account', { body: {} });
+              if (error || !data?.success) throw new Error(data?.error || error?.message || 'Could not delete account');
+              await supabase.auth.signOut();
+              onAccountDeleted?.();
+            } catch (err) {
+              Alert.alert('Could not delete account', err.message || 'Please try again.');
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const changePassword = async () => {
     if (!isStrongPw(pw1)) { Alert.alert('Weak password', 'Password needs 8+ characters with an uppercase letter, a lowercase letter and a number.'); return; }
     if (pw1 !== pw2)      { Alert.alert('Mismatch', 'The two passwords do not match.'); return; }
@@ -213,6 +237,14 @@ export default function EditProfileScreen({ navigate, user, role, onProfileUpdat
             </TouchableOpacity>
           </View>
 
+          <Text style={s.section}>DANGER ZONE</Text>
+          <View style={s.card}>
+            <Text style={s.locHint}>Permanently delete your account and all your data. This cannot be undone.</Text>
+            <TouchableOpacity style={s.deleteBtn} onPress={deleteAccount}>
+              <Text style={s.deleteTxt}>Delete My Account</Text>
+            </TouchableOpacity>
+          </View>
+
           <View style={{ height: 40 }} />
         </ScrollView>
       </KeyboardAvoidingView>
@@ -241,4 +273,6 @@ const s = StyleSheet.create({
   pwBtn:       { backgroundColor: C.green },
   btnDisabled: { backgroundColor: C.faint },
   saveTxt:     { color: '#080a09', fontSize: 15, fontWeight: '800' },
+  deleteBtn:   { borderRadius: 12, paddingVertical: 14, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(226,75,75,0.4)', backgroundColor: 'rgba(226,75,75,0.06)' },
+  deleteTxt:   { color: C.red, fontSize: 15, fontWeight: '700' },
 });

@@ -13,14 +13,6 @@ const PLAN_META = {
   unlimited: { label: 'Unlimited', price: 1999, total: null }, // null = unlimited
 };
 
-const TERMS_TEXT =
-  'GetPet connects pet buyers with verified breeders. We do not handle any pet transactions directly.\n\n' +
-  '• Listings are published by independent breeders.\n' +
-  '• Subscription fees are for contact unlocks only.\n' +
-  '• Always verify health records before any transaction.\n' +
-  '• GetPet is not responsible for disputes between buyers and breeders.\n\n' +
-  'By using GetPet you agree to these terms.';
-
 function relativeDate(iso) {
   if (!iso) return '';
   const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
@@ -78,6 +70,11 @@ export default function ProfileScreen({ navigate, user, role, onLogout, onSwitch
   const usedPct       = totalContacts
     ? Math.min(100, Math.max(0, ((totalContacts - remaining) / totalContacts) * 100))
     : 0;
+  const daysLeft      = subscription?.reset_date
+    ? Math.ceil((new Date(subscription.reset_date) - new Date()) / 86400000)
+    : null;
+  const expiringSoon  = planActive && daysLeft != null && daysLeft <= 5;
+  const outOfContacts = planActive && totalContacts && remaining <= 0;
 
   const displayName = user?.name  || 'Pet Lover';
   const joinDate    = user?.created_at
@@ -105,9 +102,8 @@ export default function ProfileScreen({ navigate, user, role, onLogout, onSwitch
     });
   };
 
-  const handleTerms = () => {
-    Alert.alert('Terms of Service', TERMS_TEXT, [{ text: 'Got it' }]);
-  };
+  const handleTerms   = () => navigate('legal', { doc: 'terms' });
+  const handlePrivacy = () => navigate('legal', { doc: 'privacy' });
 
   const handleSwitchRole = () => {
     const newRole = isBuyer ? 'breeder' : 'buyer';
@@ -138,6 +134,12 @@ export default function ProfileScreen({ navigate, user, role, onLogout, onSwitch
       onPress: () => navigate('editProfile'),
     },
     {
+      icon: '💬',
+      label: 'Messages',
+      sub: 'Your in-app conversations',
+      onPress: () => navigate('messages'),
+    },
+    {
       icon: isBuyer ? '🏠' : '🐾',
       label: `Switch to ${isBuyer ? 'Breeder' : 'Buyer'} Mode`,
       sub: isBuyer ? 'List and manage your pets' : 'Browse pets as a buyer',
@@ -146,7 +148,8 @@ export default function ProfileScreen({ navigate, user, role, onLogout, onSwitch
     { icon: '⭐', label: 'Rate GetPet',    sub: 'Leave a review on the store', onPress: handleRateApp     },
     { icon: '🎁', label: 'Refer a Friend', sub: 'Share & get 1 free contact',  onPress: handleReferFriend },
     { icon: '❓', label: 'Help & Support', sub: 'Chat with our AI assistant',   onPress: handleHelpSupport },
-    { icon: '📄', label: 'Terms of Service',sub: 'Legal info',                  onPress: handleTerms       },
+    { icon: '📄', label: 'Terms of Service',sub: 'How GetPet works',            onPress: handleTerms       },
+    { icon: '🔒', label: 'Privacy Policy',  sub: 'How we handle your data',      onPress: handlePrivacy     },
   ];
 
   return (
@@ -213,9 +216,18 @@ export default function ProfileScreen({ navigate, user, role, onLogout, onSwitch
                 ) : null}
                 {subscription.reset_date ? (
                   <Text style={s.renewTxt}>
-                    Renews {new Date(subscription.reset_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} · Unused contacts reset
+                    Expires {new Date(subscription.reset_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
                   </Text>
                 ) : null}
+                {(expiringSoon || outOfContacts) && (
+                  <TouchableOpacity style={s.renewNudge} onPress={() => navigate('subscription', {})} activeOpacity={0.85}>
+                    <Text style={s.renewNudgeTxt}>
+                      {outOfContacts
+                        ? '⚠️ You\'re out of contacts — tap to top up'
+                        : `⏳ Plan expires in ${daysLeft} day${daysLeft === 1 ? '' : 's'} — tap to renew`}
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </>
             ) : (
               <>
@@ -353,6 +365,8 @@ const s = StyleSheet.create({
   barTrack:      { height: 5, backgroundColor: '#2e382e', borderRadius: 3, overflow: 'hidden', marginBottom: 8 },
   barFill:       { height: '100%', backgroundColor: '#72e85c', borderRadius: 3 },
   renewTxt:      { color: '#7a8a7a', fontSize: 11 },
+  renewNudge:    { marginTop: 10, backgroundColor: 'rgba(200,168,74,0.10)', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 12, borderWidth: 1, borderColor: 'rgba(200,168,74,0.3)' },
+  renewNudgeTxt: { color: '#c8a84a', fontSize: 12, fontWeight: '600', textAlign: 'center' },
 
   // Breeder info card
   breederCard:      { marginHorizontal: 16, marginBottom: 6, backgroundColor: 'rgba(200,168,74,0.07)', borderRadius: 18, padding: 16, borderWidth: 1, borderColor: 'rgba(200,168,74,0.25)' },

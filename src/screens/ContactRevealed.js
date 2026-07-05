@@ -128,8 +128,22 @@ export default function ContactRevealed({ listing, navigate, user }) {
 
         {!loading && !phone && (
           <Text style={s.noPhoneHint}>
-            This breeder hasn't added a phone number yet. Their exact location is available below.
+            This breeder hasn't added a phone number yet. Message them in the app below.
           </Text>
+        )}
+
+        {(pet.breeders?.user_id || pet.breeder_user_id) && (
+          <TouchableOpacity
+            style={s.messageBtn}
+            onPress={() => navigate('chat', {
+              otherUserId: pet.breeders?.user_id || pet.breeder_user_id,
+              otherName:   pet.breeders?.name || pet.breederName || 'Breeder',
+              listingId:   pet.id,
+            })}
+            activeOpacity={0.85}
+          >
+            <Text style={s.messageBtnTxt}>💬  Message in the app</Text>
+          </TouchableOpacity>
         )}
 
         {/* Map unlocked */}
@@ -217,6 +231,8 @@ const s = StyleSheet.create({
   contactBtnTxt: { color: '#080a09', fontSize: 13, fontWeight: '700' },
   contactDivider:{ height: 1, backgroundColor: 'rgba(255,255,255,0.06)', marginHorizontal: 16 },
   noPhoneHint:   { color: '#7a8a7a', fontSize: 12, lineHeight: 18, marginBottom: 14, paddingHorizontal: 4 },
+  messageBtn:    { width: '100%', backgroundColor: '#1d221d', borderRadius: 14, paddingVertical: 14, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(114,232,92,0.3)', marginBottom: 14 },
+  messageBtnTxt: { color: '#72e85c', fontSize: 14, fontWeight: '700' },
   mapCard:       { width: '100%', backgroundColor: '#0f1210', borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)', padding: 14, marginBottom: 14 },
   mapHeader:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   mapTitle:      { color: '#eef2ee', fontSize: 14, fontWeight: '600' },

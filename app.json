@@ -34,7 +34,8 @@
         {
           "locationAlwaysAndWhenInUsePermission": "GetPet uses your location so breeders can share their exact meeting point with buyers who unlock their contact."
         }
-      ]
+      ],
+      "expo-notifications"
     ]
   }
 }

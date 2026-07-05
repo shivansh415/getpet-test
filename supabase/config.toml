@@ -15,6 +15,19 @@ entrypoint = './functions/create-order/index.js'
 verify_jwt = true
 entrypoint = './functions/unlock-contact/index.js'
 
+# Razorpay server-to-server webhook — authenticated by its own signature.
+[functions.razorpay-webhook]
+verify_jwt = false
+entrypoint = './functions/razorpay-webhook/index.js'
+
+[functions.delete-account]
+verify_jwt = true
+entrypoint = './functions/delete-account/index.js'
+
+[functions.ai-chat]
+verify_jwt = true
+entrypoint = './functions/ai-chat/index.ts'
+
 [functions.get-breeder-location]
 verify_jwt = true
 entrypoint = './functions/get-breeder-location/index.js'

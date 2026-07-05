@@ -43,7 +43,7 @@ serve(async (req) => {
 
     if (reqErr) throw reqErr;
 
-    // If approving, set breeder.verified = true
+    // If approving, set breeder.verified = true and notify the breeder.
     if (action === 'approve') {
       const { error: breederErr } = await supabase
         .from('breeders')
@@ -51,6 +51,27 @@ serve(async (req) => {
         .eq('id', breeder_id);
 
       if (breederErr) throw breederErr;
+
+      try {
+        const { data: breeder } = await supabase
+          .from('breeders').select('user_id').eq('id', breeder_id).maybeSingle();
+        if (breeder?.user_id) {
+          const { data: tokens } = await supabase
+            .from('push_tokens').select('token').eq('user_id', breeder.user_id);
+          const messages = (tokens || []).map((t: { token: string }) => ({
+            to: t.token, sound: 'default',
+            title: 'You are verified! ✓',
+            body: 'Your GetPet breeder profile is now verified. Your listings show the blue tick.',
+            data: { type: 'verified' },
+          }));
+          if (messages.length) {
+            await fetch('https://exp.host/--/api/v2/push/send', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(messages),
+            });
+          }
+        }
+      } catch (_) { /* push is best-effort */ }
     }
 
     return new Response(JSON.stringify({ success: true, status: newStatus }), {

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, Animated, StyleSheet, StatusBar, Alert } from 'react-native';
 
 import { supabase } from './src/lib/supabase';
+import { registerPushToken } from './src/lib/push';
 
 import LoginScreen        from './src/screens/LoginScreen';
 import OnboardingScreen   from './src/screens/OnboardingScreen';
@@ -18,6 +19,9 @@ import BreederProfile     from './src/screens/BreederProfile';
 import AddListingScreen      from './src/screens/AddListingScreen';
 import GetVerifiedScreen     from './src/screens/GetVerifiedScreen';
 import EditProfileScreen     from './src/screens/EditProfileScreen';
+import LegalScreen           from './src/screens/LegalScreen';
+import ChatScreen            from './src/screens/ChatScreen';
+import MessagesScreen        from './src/screens/MessagesScreen';
 
 // ─── Bottom Tab Bars ──────────────────────────────────────────────────────────
 const BUYER_TABS = [
@@ -136,6 +140,7 @@ export default function App() {
       if (data) {
         setProfile(data);
         setProfileState('ready');
+        registerPushToken(data.id);
       } else {
         setProfileState('missing'); // first login → onboarding creates the row
       }
@@ -266,6 +271,21 @@ export default function App() {
             user={user}
             role={role}
             onProfileUpdated={(row) => setProfile(row)}
+            onAccountDeleted={handleLogout}
+          />
+        );
+      case 'legal':
+        return <LegalScreen navigate={navigate} doc={currentParams.doc} />;
+      case 'messages':
+        return <MessagesScreen navigate={navigate} user={user} />;
+      case 'chat':
+        return (
+          <ChatScreen
+            navigate={navigate}
+            user={user}
+            otherUserId={currentParams.otherUserId}
+            otherName={currentParams.otherName}
+            listingId={currentParams.listingId}
           />
         );
       default:
