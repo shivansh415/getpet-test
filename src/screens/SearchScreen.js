@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, SafeAreaView, StatusBar, TextInput, Dimensions,
@@ -9,70 +9,55 @@ import { track } from '../lib/analytics';
 
 const { width } = Dimensions.get('window');
 const CARD_W = (width - 52) / 2;
+const PAGE = 12;
 
 const BREEDS = ['Golden Retriever', 'Labrador', 'French Bulldog', 'German Shepherd', 'Shih Tzu', 'Maine Coon', 'Persian Cat', 'Ragdoll'];
-const FALLBACK_CITIES = ['Pune', 'Mumbai', 'Delhi', 'Bengaluru', 'Hyderabad', 'Chennai'];
+const CITY_SHORTCUTS = ['Pune', 'Mumbai', 'Delhi', 'Bengaluru', 'Hyderabad', 'Chennai'];
 const FALLBACK_EMOJI = { dog: '🐕', cat: '🐈' };
 
 export default function SearchScreen({ navigate }) {
-  const [listings,  setListings]  = useState([]);
-  const [loading,   setLoading]   = useState(true);
-  const [error,     setError]     = useState('');
-  const [query,     setQuery]     = useState('');
-  const [typeFilter,setTypeFilter]= useState('all');
-  const [sortBy,    setSortBy]    = useState('newest');
-  const [searched,  setSearched]  = useState(false);
+  const [results,     setResults]     = useState([]);
+  const [loading,     setLoading]     = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore,     setHasMore]     = useState(false);
+  const [error,       setError]       = useState('');
+  const [query,       setQuery]       = useState('');
+  const [typeFilter,  setTypeFilter]  = useState('all');
+  const [sortBy,      setSortBy]      = useState('newest');
+  const [searched,    setSearched]    = useState(false);
+  const offsetRef = useRef(0);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const { data, error } = await supabase
-          .from('listings')
-          .select(`
-            id, name, breed, type, gender, price, description,
-            status, is_new, dob, photos, created_at,
-            breeders (
-              id, name, verified, city, city_lat, city_lng,
-              member_since, user_id,
-              users ( phone )
-            )
-          `)
-          .eq('status', 'available')
-          .order('created_at', { ascending: false });
-        if (error) throw error;
-        if (!cancelled) setListings(data || []);
-      } catch (e) {
-        if (!cancelled) setError('Could not load listings. Please try again.');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
-  // Cities that actually have listings (fall back to the popular list)
-  const cities = [...new Set(listings.map(l => l.breeders?.city).filter(Boolean))];
-  const cityPills = cities.length > 0 ? cities : FALLBACK_CITIES;
-
-  const results = listings.filter(l => {
-    if (typeFilter === 'dogs' && l.type !== 'dog') return false;
-    if (typeFilter === 'cats' && l.type !== 'cat') return false;
-    if (query) {
-      const q = query.toLowerCase();
-      const matches =
-        l.breed?.toLowerCase().includes(q) ||
-        l.name?.toLowerCase().includes(q) ||
-        l.breeders?.city?.toLowerCase().includes(q);
-      if (!matches) return false;
+  // Server-side search (breed/name/city), sorting and pagination in one RPC.
+  const runSearch = useCallback(async (reset, q = query, ptype = typeFilter, sort = sortBy) => {
+    if (reset) { setLoading(true); offsetRef.current = 0; } else { setLoadingMore(true); }
+    setError('');
+    try {
+      const off = reset ? 0 : offsetRef.current;
+      const { data, error } = await supabase.rpc('search_listings', {
+        q: q.trim(), ptype, sort, lim: PAGE, off,
+      });
+      if (error) throw error;
+      const rows = data || [];
+      setResults(prev => (reset ? rows : [...prev, ...rows]));
+      offsetRef.current = off + rows.length;
+      setHasMore(rows.length === PAGE);
+    } catch (e) {
+      setError('Could not load results. Please try again.');
+    } finally {
+      setLoading(false);
+      setLoadingMore(false);
     }
-    return true;
-  }).sort((a, b) => {
-    if (sortBy === 'price_asc')  return (a.price || 0) - (b.price || 0);
-    if (sortBy === 'price_desc') return (b.price || 0) - (a.price || 0);
-    if (sortBy === 'verified')   return (b.breeders?.verified ? 1 : 0) - (a.breeders?.verified ? 1 : 0);
-    return new Date(b.created_at) - new Date(a.created_at); // newest
-  });
+  }, [query, typeFilter, sortBy]);
+
+  const submitSearch = () => {
+    setSearched(true);
+    if (query.trim()) track('search', { query: query.trim() });
+    runSearch(true);
+  };
+  const searchFor = (term) => { setQuery(term); setSearched(true); track('search', { query: term }); runSearch(true, term); };
+  const applyType = (t) => { setTypeFilter(t); setSearched(true); runSearch(true, query, t); };
+  const applySort = (srt) => { setSortBy(srt); if (searched) runSearch(true, query, typeFilter, srt); };
+  const clearSearch = () => { setQuery(''); setSearched(false); setResults([]); setHasMore(false); };
 
   return (
     <SafeAreaView style={s.safe}>
@@ -91,13 +76,13 @@ export default function SearchScreen({ navigate }) {
             placeholder="Breed, name, city..."
             placeholderTextColor="#7a8a7a"
             value={query}
-            onChangeText={t => { setQuery(t); setSearched(true); }}
-            onSubmitEditing={() => { if (query.trim()) track('search', { query: query.trim(), results: results.length }); }}
+            onChangeText={setQuery}
+            onSubmitEditing={submitSearch}
             returnKeyType="search"
             autoFocus={false}
           />
           {query.length > 0 && (
-            <TouchableOpacity onPress={() => { setQuery(''); setSearched(false); }}>
+            <TouchableOpacity onPress={clearSearch}>
               <Text style={{ color: '#7a8a7a', fontSize: 16 }}>✕</Text>
             </TouchableOpacity>
           )}
@@ -115,7 +100,7 @@ export default function SearchScreen({ navigate }) {
             <TouchableOpacity
               key={f.key}
               style={[s.filterPill, typeFilter === f.key && s.filterPillActive]}
-              onPress={() => { setTypeFilter(f.key); setSearched(true); }}
+              onPress={() => applyType(f.key)}
             >
               <Text style={[s.filterTxt, typeFilter === f.key && s.filterTxtActive]}>{f.label}</Text>
             </TouchableOpacity>
@@ -132,7 +117,7 @@ export default function SearchScreen({ navigate }) {
             <TouchableOpacity
               key={f.key}
               style={[s.filterPill, sortBy === f.key && s.filterPillActive]}
-              onPress={() => setSortBy(f.key)}
+              onPress={() => applySort(f.key)}
             >
               <Text style={[s.filterTxt, sortBy === f.key && s.filterTxtActive]}>{f.label}</Text>
             </TouchableOpacity>
@@ -160,15 +145,15 @@ export default function SearchScreen({ navigate }) {
             <Text style={s.secLabel}>POPULAR BREEDS</Text>
             <View style={s.breedWrap}>
               {BREEDS.map(b => (
-                <TouchableOpacity key={b} style={s.breedPill} onPress={() => { setQuery(b); setSearched(true); }}>
+                <TouchableOpacity key={b} style={s.breedPill} onPress={() => searchFor(b)}>
                   <Text style={s.breedTxt}>{b}</Text>
                 </TouchableOpacity>
               ))}
             </View>
             <Text style={[s.secLabel, { marginTop: 20 }]}>BROWSE BY CITY</Text>
             <View style={s.cityWrap}>
-              {cityPills.map(c => (
-                <TouchableOpacity key={c} style={s.cityPill} onPress={() => { setQuery(c); setSearched(true); }}>
+              {CITY_SHORTCUTS.map(c => (
+                <TouchableOpacity key={c} style={s.cityPill} onPress={() => searchFor(c)}>
                   <Text style={s.cityTxt}>📍 {c}</Text>
                 </TouchableOpacity>
               ))}
@@ -179,7 +164,7 @@ export default function SearchScreen({ navigate }) {
         {/* Results */}
         {!loading && searched && (
           <View style={s.section}>
-            <Text style={s.resultCount}>{results.length} results {query ? `for "${query}"` : ''}</Text>
+            <Text style={s.resultCount}>{results.length}{hasMore ? '+' : ''} results {query ? `for "${query}"` : ''}</Text>
             <View style={s.grid}>
               {results.map(item => {
                 const photoUrl = item.photos?.[0] || null;
@@ -219,6 +204,13 @@ export default function SearchScreen({ navigate }) {
                 <Text style={s.noResultsTxt}>No results found</Text>
                 <Text style={s.noResultsSub}>Try a different breed or city</Text>
               </View>
+            )}
+            {hasMore && (
+              <TouchableOpacity style={s.loadMoreBtn} onPress={() => runSearch(false)} disabled={loadingMore}>
+                {loadingMore
+                  ? <ActivityIndicator color="#72e85c" />
+                  : <Text style={s.loadMoreTxt}>Load more</Text>}
+              </TouchableOpacity>
             )}
           </View>
         )}
@@ -270,4 +262,6 @@ const s = StyleSheet.create({
   noResults:      { alignItems: 'center', paddingTop: 40 },
   noResultsTxt:   { color: '#eef2ee', fontSize: 17, fontWeight: '600', marginBottom: 6 },
   noResultsSub:   { color: '#7a8a7a', fontSize: 13 },
+  loadMoreBtn:    { alignSelf: 'center', marginTop: 16, paddingHorizontal: 28, paddingVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(114,232,92,0.3)', backgroundColor: 'rgba(114,232,92,0.06)' },
+  loadMoreTxt:    { color: '#72e85c', fontSize: 14, fontWeight: '600' },
 });

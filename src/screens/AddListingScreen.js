@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, SafeAreaView, StatusBar, TextInput,
@@ -7,7 +7,16 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from '../lib/supabase';
 import { track } from '../lib/analytics';
-import { uploadImage } from '../lib/upload';
+import { uploadImage, uploadFile } from '../lib/upload';
+
+const isRemote = (u) => typeof u === 'string' && u.startsWith('http');
+
+// Convert stored YYYY-MM-DD back to DD/MM/YYYY for the edit form
+function dobToDisplay(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-');
+  return (y && m && d) ? `${d}/${m}/${y}` : '';
+}
 
 const BREEDS_DOG = [
   'Golden Retriever', 'Labrador', 'French Bulldog', 'German Shepherd',
@@ -20,16 +29,20 @@ const BREEDS_CAT = [
   'British Shorthair', 'Scottish Fold', 'Russian Blue', 'Himalayan',
 ];
 
-export default function AddListingScreen({ navigate, user, onPublished }) {
+export default function AddListingScreen({ navigate, user, onPublished, listing }) {
+  const isEdit = !!listing?.id;
+
   // Form fields
-  const [petType,   setPetType]   = useState('dog');
-  const [name,      setName]      = useState('');
-  const [breed,     setBreed]     = useState('');
-  const [gender,    setGender]    = useState('Male');
-  const [dob,       setDob]       = useState('');
-  const [price,     setPrice]     = useState('');
-  const [desc,      setDesc]      = useState('');
-  const [photos,    setPhotos]    = useState([]);  // local URIs
+  const [petType,   setPetType]   = useState(listing?.type || 'dog');
+  const [name,      setName]      = useState(listing?.name || '');
+  const [breed,     setBreed]     = useState(listing?.breed || '');
+  const [gender,    setGender]    = useState(listing?.gender || 'Male');
+  const [dob,       setDob]       = useState(dobToDisplay(listing?.dob));
+  const [price,     setPrice]     = useState(listing?.price ? String(listing.price) : '');
+  const [desc,      setDesc]      = useState(listing?.description || '');
+  const [photos,    setPhotos]    = useState(listing?.photos || []);  // mix of remote URLs + local URIs
+  const [video,     setVideo]     = useState(listing?.video_url || null);        // url or local uri
+  const [healthCert,setHealthCert]= useState(listing?.health_cert_url || null);  // url or local uri
   const [showBreeds,setShowBreeds]= useState(false);
 
   // Upload state
@@ -38,6 +51,11 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
   const [progress,  setProgress]  = useState(0);
 
   const breeds = petType === 'dog' ? BREEDS_DOG : BREEDS_CAT;
+
+  // If a breed from the other species was set, clear it when the type list changes.
+  useEffect(() => {
+    if (breed && !breeds.includes(breed)) setBreed('');
+  }, [petType]);
 
   // ── Pick photos from gallery ──
   const pickPhotos = async () => {
@@ -66,6 +84,36 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
   // ── Remove a photo ──
   const removePhoto = (idx) => {
     setPhotos(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  // ── Pick an optional short video ──
+  const pickVideo = async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') { Alert.alert('Permission needed', 'Please allow access to your library.'); return; }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Videos,
+      quality: 0.7,
+      videoMaxDuration: 60,
+    });
+    if (!result.canceled && result.assets.length > 0) {
+      const asset = result.assets[0];
+      if (asset.fileSize && asset.fileSize > 50 * 1024 * 1024) {
+        Alert.alert('Video too large', 'Please choose a video under 50 MB (about 30–60 seconds).');
+        return;
+      }
+      setVideo(asset.uri);
+    }
+  };
+
+  // ── Pick an optional health certificate (photo of the document) ──
+  const pickHealthCert = async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') { Alert.alert('Permission needed', 'Please allow access to your library.'); return; }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 1,
+    });
+    if (!result.canceled && result.assets.length > 0) setHealthCert(result.assets[0].uri);
   };
 
   // ── Validate form ──
@@ -100,19 +148,34 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
     setProgress(0);
 
     try {
-      // Step 1 — Upload photos to Cloudinary
+      // Upload only newly-added local media; keep already-hosted URLs as-is.
       setUploadStep('Uploading photos...');
       const photoUrls = [];
       for (let i = 0; i < photos.length; i++) {
-        setUploadStep(`Uploading photo ${i + 1} of ${photos.length}...`);
-        const url = await uploadImage({ uri: photos[i], bucket: 'listing-photos', userId: user.id, prefix: 'listing' });
-        photoUrls.push(url);
-        setProgress(Math.round(((i + 1) / photos.length) * 70));
+        if (isRemote(photos[i])) { photoUrls.push(photos[i]); }
+        else {
+          setUploadStep(`Uploading photo ${i + 1} of ${photos.length}...`);
+          photoUrls.push(await uploadImage({ uri: photos[i], bucket: 'listing-photos', userId: user.id, prefix: 'listing' }));
+        }
+        setProgress(Math.round(((i + 1) / photos.length) * 60));
       }
 
-      // Step 2 — Get breeder record
+      let videoUrl = null;
+      if (video) {
+        if (isRemote(video)) videoUrl = video;
+        else { setUploadStep('Uploading video...'); videoUrl = await uploadFile({ uri: video, bucket: 'listing-photos', userId: user.id, prefix: 'video', contentType: 'video/mp4', ext: 'mp4' }); }
+        setProgress(75);
+      }
+
+      let certUrl = null;
+      if (healthCert) {
+        if (isRemote(healthCert)) certUrl = healthCert;
+        else { setUploadStep('Uploading health certificate...'); certUrl = await uploadImage({ uri: healthCert, bucket: 'listing-photos', userId: user.id, prefix: 'cert' }); }
+        setProgress(82);
+      }
+
       setUploadStep('Saving listing...');
-      setProgress(80);
+      setProgress(88);
 
       // Parse DOB from DD/MM/YYYY to YYYY-MM-DD
       const dobParts = dob.trim().split('/');
@@ -120,67 +183,53 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
         ? `${dobParts[2]}-${dobParts[1].padStart(2,'0')}-${dobParts[0].padStart(2,'0')}`
         : dob;
 
-      // Step 3 — Insert listing into Supabase
-      // First find the breeder record for this user
-      const { data: breederData, error: breederErr } = await supabase
-        .from('breeders')
-        .select('id')
-        .eq('user_id', user?.id)
-        .single();
+      const fields = {
+        name:            name.trim(),
+        breed:           breed,
+        type:            petType,
+        gender:          gender,
+        dob:             dobFormatted,
+        price:           parseInt(price.replace(/[^0-9]/g, ''), 10),
+        description:     desc.trim(),
+        photos:          photoUrls,
+        video_url:       videoUrl,
+        health_cert_url: certUrl,
+      };
 
-      let breederId = breederData?.id;
-
-      // If no breeder record exists yet, create one
-      if (breederErr || !breederId) {
-        const { data: newBreeder, error: newBreederErr } = await supabase
-          .from('breeders')
-          .insert({
-            user_id:      user?.id,
-            name:         user?.name || 'Breeder',
-            verified:     false,
-            city:         user?.city || null,
-            member_since: new Date().getFullYear(),
-          })
-          .select('id')
-          .single();
-
-        if (newBreederErr) throw newBreederErr;
-        breederId = newBreeder.id;
+      if (isEdit) {
+        const { error } = await supabase.from('listings').update(fields).eq('id', listing.id);
+        if (error) throw error;
+        track('listing_edited', { listing_id: listing.id });
+      } else {
+        // Find or create the breeder record for this user.
+        const { data: breederData } = await supabase
+          .from('breeders').select('id').eq('user_id', user?.id).maybeSingle();
+        let breederId = breederData?.id;
+        if (!breederId) {
+          const { data: newBreeder, error: newBreederErr } = await supabase
+            .from('breeders')
+            .insert({ user_id: user?.id, name: user?.name || 'Breeder', verified: false, city: user?.city || null, member_since: new Date().getFullYear() })
+            .select('id').single();
+          if (newBreederErr) throw newBreederErr;
+          breederId = newBreeder.id;
+        }
+        const { error } = await supabase.from('listings').insert({ ...fields, breeder_id: breederId, status: 'available', is_new: true });
+        if (error) throw error;
+        track('listing_created', { breed, type: petType, price: fields.price || 0 });
       }
-
-      // Insert the listing
-      const { error: listingErr } = await supabase
-        .from('listings')
-        .insert({
-          breeder_id:  breederId,
-          name:        name.trim(),
-          breed:       breed,
-          type:        petType,
-          gender:      gender,
-          dob:         dobFormatted,
-          price:       parseInt(price.replace(/[^0-9]/g, ''), 10),
-          description: desc.trim(),
-          photos:      photoUrls,
-          status:      'available',
-          is_new:      true,
-        });
-
-      if (listingErr) throw listingErr;
-
-      track('listing_created', { breed, type: petType, price: parseInt(price.replace(/[^0-9]/g, ''), 10) || 0 });
 
       setProgress(100);
       setUploading(false);
 
       Alert.alert(
-        '🎉 Listing Published!',
-        `${name} is now live on GetPet. Buyers can find and unlock your contact.`,
+        isEdit ? '✓ Listing Updated' : '🎉 Listing Published!',
+        isEdit ? `${name} has been updated.` : `${name} is now live on GetPet. Buyers can find and unlock your contact.`,
         [{ text: 'View Dashboard', onPress: () => { onPublished?.(); navigate('home'); } }]
       );
 
     } catch (err) {
       setUploading(false);
-      Alert.alert('Upload failed', err.message || 'Something went wrong. Please try again.');
+      Alert.alert(isEdit ? 'Update failed' : 'Upload failed', err.message || 'Something went wrong. Please try again.');
     }
   };
 
@@ -193,7 +242,7 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
         <TouchableOpacity style={s.backBtn} onPress={() => navigate('home')}>
           <Text style={s.backTxt}>←</Text>
         </TouchableOpacity>
-        <Text style={s.headerTitle}>Add New Listing</Text>
+        <Text style={s.headerTitle}>{isEdit ? 'Edit Listing' : 'Add New Listing'}</Text>
         <View style={{ width: 38 }} />
       </View>
 
@@ -263,6 +312,36 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
                 </View>
               ))}
             </ScrollView>
+          </View>
+
+          {/* Optional video */}
+          <View style={s.section}>
+            <Text style={s.label}>Video <Text style={s.labelNote}>(optional, under 60s)</Text></Text>
+            {video ? (
+              <View style={s.mediaRow}>
+                <Text style={s.mediaOk}>🎬 Video attached</Text>
+                <TouchableOpacity onPress={() => setVideo(null)}><Text style={s.mediaRemove}>Remove</Text></TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity style={s.mediaBtn} onPress={pickVideo}>
+                <Text style={s.mediaBtnTxt}>🎬  Add a short video</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* Optional health certificate */}
+          <View style={s.section}>
+            <Text style={s.label}>Health Certificate <Text style={s.labelNote}>(optional, builds trust)</Text></Text>
+            {healthCert ? (
+              <View style={s.mediaRow}>
+                <Text style={s.mediaOk}>📄 Certificate attached</Text>
+                <TouchableOpacity onPress={() => setHealthCert(null)}><Text style={s.mediaRemove}>Remove</Text></TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity style={s.mediaBtn} onPress={pickHealthCert}>
+                <Text style={s.mediaBtnTxt}>📄  Add a photo of the health certificate</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* Pet name */}
@@ -391,7 +470,7 @@ export default function AddListingScreen({ navigate, user, onPublished }) {
             activeOpacity={0.85}
           >
             <Text style={s.submitTxt}>
-              {uploading ? 'Publishing...' : '🚀 Publish Listing'}
+              {uploading ? (isEdit ? 'Saving...' : 'Publishing...') : (isEdit ? '✓ Save Changes' : '🚀 Publish Listing')}
             </Text>
           </TouchableOpacity>
 
@@ -412,6 +491,11 @@ const s = StyleSheet.create({
   section:         { paddingHorizontal: 16, paddingTop: 20 },
   label:           { color: '#eef2ee', fontSize: 14, fontWeight: '600', marginBottom: 10 },
   labelNote:       { color: '#7a8a7a', fontSize: 12, fontWeight: '400' },
+  mediaBtn:        { backgroundColor: '#0f1210', borderRadius: 14, borderWidth: 1.5, borderColor: 'rgba(114,232,92,0.25)', borderStyle: 'dashed', paddingVertical: 16, alignItems: 'center' },
+  mediaBtnTxt:     { color: '#72e85c', fontSize: 14, fontWeight: '600' },
+  mediaRow:        { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#0f1210', borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)', paddingHorizontal: 16, paddingVertical: 14 },
+  mediaOk:         { color: '#eef2ee', fontSize: 14, fontWeight: '600' },
+  mediaRemove:     { color: '#e24b4b', fontSize: 13, fontWeight: '600' },
 
   // Upload overlay
   uploadOverlay:   { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(8,10,9,0.92)', zIndex: 100, alignItems: 'center', justifyContent: 'center' },

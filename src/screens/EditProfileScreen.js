@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView,
   StyleSheet, SafeAreaView, StatusBar, ActivityIndicator, Alert,
   KeyboardAvoidingView, Platform,
 } from 'react-native';
+import * as Location from 'expo-location';
 import { supabase } from '../lib/supabase';
 
 const C = {
@@ -27,6 +28,59 @@ export default function EditProfileScreen({ navigate, user, role, onProfileUpdat
   const [pw1, setPw1] = useState('');
   const [pw2, setPw2] = useState('');
   const [pwSaving, setPwSaving] = useState(false);
+
+  // Breeder exact location (paywalled reveal after unlock)
+  const [locSet,  setLocSet]  = useState(false);
+  const [locBusy, setLocBusy] = useState(false);
+
+  useEffect(() => {
+    if (role !== 'breeder' || !user?.id) return;
+    (async () => {
+      const { data } = await supabase
+        .from('breeders')
+        .select('exact_lat, exact_lng')
+        .eq('user_id', user.id)
+        .maybeSingle();
+      if (data?.exact_lat != null && data?.exact_lng != null) setLocSet(true);
+    })();
+  }, [role, user?.id]);
+
+  const captureLocation = async () => {
+    setLocBusy(true);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission needed', 'Allow location access so buyers who unlock you can find you.');
+        return;
+      }
+      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      const lat = Number(pos.coords.latitude.toFixed(6));
+      const lng = Number(pos.coords.longitude.toFixed(6));
+
+      // Ensure a breeder row exists, then store the exact point.
+      const { data: existing } = await supabase
+        .from('breeders').select('id').eq('user_id', user.id).maybeSingle();
+      if (existing) {
+        const { error } = await supabase
+          .from('breeders').update({ exact_lat: lat, exact_lng: lng }).eq('id', existing.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('breeders').insert({
+          user_id: user.id, name: name.trim() || 'Breeder',
+          verified: false, city: city.trim() || null,
+          member_since: new Date().getFullYear(),
+          exact_lat: lat, exact_lng: lng,
+        });
+        if (error) throw error;
+      }
+      setLocSet(true);
+      Alert.alert('Location saved', 'Buyers who unlock your contact will now see your exact location on the map.');
+    } catch (err) {
+      Alert.alert('Could not get location', err.message || 'Please try again.');
+    } finally {
+      setLocBusy(false);
+    }
+  };
 
   const saveProfile = async () => {
     if (!name.trim()) { Alert.alert('Name required', 'Please enter your name.'); return; }
@@ -64,9 +118,11 @@ export default function EditProfileScreen({ navigate, user, role, onProfileUpdat
     }
   };
 
+  const isStrongPw = (p) => p.length >= 8 && /[a-z]/.test(p) && /[A-Z]/.test(p) && /\d/.test(p);
+
   const changePassword = async () => {
-    if (pw1.length < 6) { Alert.alert('Weak password', 'Password must be at least 6 characters.'); return; }
-    if (pw1 !== pw2)    { Alert.alert('Mismatch', 'The two passwords do not match.'); return; }
+    if (!isStrongPw(pw1)) { Alert.alert('Weak password', 'Password needs 8+ characters with an uppercase letter, a lowercase letter and a number.'); return; }
+    if (pw1 !== pw2)      { Alert.alert('Mismatch', 'The two passwords do not match.'); return; }
     setPwSaving(true);
     try {
       const { error } = await supabase.auth.updateUser({ password: pw1 });
@@ -126,11 +182,27 @@ export default function EditProfileScreen({ navigate, user, role, onProfileUpdat
             </TouchableOpacity>
           </View>
 
+          {role === 'breeder' && (
+            <>
+              <Text style={s.section}>EXACT LOCATION</Text>
+              <View style={s.card}>
+                <Text style={s.locHint}>
+                  {locSet
+                    ? '✓ Your exact location is set. Buyers who unlock your contact see it on the map.'
+                    : 'Buyers pay to see your exact location on a map. Set it once from where you meet buyers.'}
+                </Text>
+                <TouchableOpacity style={[s.saveBtn, locBusy && s.btnDisabled]} onPress={captureLocation} disabled={locBusy}>
+                  {locBusy ? <ActivityIndicator color="#080a09" /> : <Text style={s.saveTxt}>{locSet ? 'Update My Location' : 'Use My Current Location'}</Text>}
+                </TouchableOpacity>
+              </View>
+            </>
+          )}
+
           <Text style={s.section}>CHANGE PASSWORD</Text>
           <View style={s.card}>
             <Text style={s.label}>New password</Text>
             <TextInput style={s.input} value={pw1} onChangeText={setPw1}
-              placeholder="At least 6 characters" placeholderTextColor={C.muted}
+              placeholder="Min 8 chars, with a capital & a number" placeholderTextColor={C.muted}
               secureTextEntry autoCapitalize="none" />
             <Text style={s.label}>Confirm new password</Text>
             <TextInput style={s.input} value={pw2} onChangeText={setPw2}
@@ -158,6 +230,7 @@ const s = StyleSheet.create({
   card:        { backgroundColor: C.bg2, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)', padding: 16, marginBottom: 8 },
   label:       { color: C.text, fontSize: 13, fontWeight: '600', marginBottom: 8 },
   optional:    { color: C.muted, fontWeight: '400' },
+  locHint:     { color: C.muted, fontSize: 13, lineHeight: 19, marginBottom: 14 },
   input:       { backgroundColor: C.surface, borderRadius: 12, borderWidth: 1, borderColor: C.border, paddingHorizontal: 14, paddingVertical: 12, color: C.text, fontSize: 15, marginBottom: 16 },
   inputDisabled:{ justifyContent: 'center', backgroundColor: '#14181400' },
   inputDisabledTxt: { color: C.muted, fontSize: 15 },

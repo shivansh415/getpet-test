@@ -31,7 +31,9 @@ export default function LoginScreen() {
 
   const isSignup     = mode === 'signup';
   const isValidEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
-  const canSubmit    = isValidEmail(email) && password.length >= 6 && !loading;
+  // Server requires 8+ chars with lower, upper and a digit — validate up front on signup.
+  const isStrongPw   = (p) => p.length >= 8 && /[a-z]/.test(p) && /[A-Z]/.test(p) && /\d/.test(p);
+  const canSubmit    = isValidEmail(email) && (isSignup ? isStrongPw(password) : password.length >= 1) && !loading;
 
   const submit = async () => {
     setError('');
@@ -41,8 +43,8 @@ export default function LoginScreen() {
       setError('Please enter a valid email address');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters');
+    if (isSignup && !isStrongPw(password)) {
+      setError('Password needs 8+ characters with an uppercase letter, a lowercase letter and a number.');
       return;
     }
 
@@ -64,6 +66,8 @@ export default function LoginScreen() {
         setError('This email already has an account. Try signing in instead.');
       } else if (/invalid login credentials/i.test(msg)) {
         setError('Wrong email or password. New here? Tap "Create account" below.');
+      } else if (/password/i.test(msg) && /weak|short|character/i.test(msg)) {
+        setError('Password needs 8+ characters with an uppercase letter, a lowercase letter and a number.');
       } else {
         setError(msg || 'Something went wrong. Please try again.');
       }
@@ -141,7 +145,7 @@ export default function LoginScreen() {
               <Text style={s.inputIcon}>🔒</Text>
               <TextInput
                 style={s.input}
-                placeholder={isSignup ? 'Choose a password (min 6 chars)' : 'Password'}
+                placeholder={isSignup ? 'Choose a password (min 8 chars)' : 'Password'}
                 placeholderTextColor={C.muted}
                 value={password}
                 onChangeText={t => { setPassword(t); setError(''); }}

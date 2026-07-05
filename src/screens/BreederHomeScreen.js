@@ -59,7 +59,7 @@ export default function BreederHomeScreen({ navigate, user }) {
 
       const { data, error } = await supabase
         .from('listings')
-        .select('id, name, breed, type, price, photos, status, is_new, created_at')
+        .select('id, name, breed, type, gender, dob, description, price, photos, video_url, health_cert_url, status, is_new, created_at')
         .eq('breeder_id', breederData.id)
         .order('created_at', { ascending: false });
 
@@ -109,7 +109,7 @@ export default function BreederHomeScreen({ navigate, user }) {
   };
 
   const listingActions = (listing) => {
-    const opts = [];
+    const opts = [{ text: 'Edit Listing', onPress: () => navigate('addListing', { listing }) }];
     if (listing.status === 'available') {
       opts.push({ text: 'Mark as Sold', onPress: () => changeStatus(listing, 'sold') });
       opts.push({ text: 'Move to Draft', onPress: () => changeStatus(listing, 'draft') });

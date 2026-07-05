@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, SafeAreaView, TextInput, Dimensions,
-  RefreshControl, Image,
+  RefreshControl, Image, ActivityIndicator,
 } from 'react-native';
 import { supabase } from '../lib/supabase';
 
@@ -59,19 +59,25 @@ function SkeletonCard() {
   );
 }
 
+const PAGE = 20;
+
 export default function HomeScreen({ navigate, user }) {
   const [listings,   setListings]   = useState([]);
   const [loading,    setLoading]    = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore,setLoadingMore]= useState(false);
+  const [hasMore,    setHasMore]    = useState(false);
   const [activeType, setActiveType] = useState('all');
   const [searchTxt,  setSearchTxt]  = useState('');
   const [error,      setError]      = useState('');
 
-  const avatarLetter = user?.phone?.slice(-2) || user?.email?.[0]?.toUpperCase() || 'U';
+  const avatarLetter = user?.name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || 'U';
 
-  const fetchListings = useCallback(async () => {
+  const fetchListings = useCallback(async (reset = true) => {
+    if (reset) setError('');
+    else setLoadingMore(true);
     try {
-      setError('');
+      const from = reset ? 0 : listings.length;
       let query = supabase
         .from('listings')
         .select(`
@@ -79,33 +85,36 @@ export default function HomeScreen({ navigate, user }) {
           status, is_new, dob, photos, created_at,
           breeders (
             id, name, verified, city, city_lat, city_lng,
-            member_since, user_id,
-            users ( phone )
+            member_since, user_id
           )
         `)
         .eq('status', 'available')
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .range(from, from + PAGE - 1);
 
       if (activeType === 'dogs') query = query.eq('type', 'dog');
       if (activeType === 'cats') query = query.eq('type', 'cat');
 
       const { data, error } = await query;
       if (error) throw error;
-      setListings(data || []);
+      const rows = data || [];
+      setListings(prev => (reset ? rows : [...prev, ...rows]));
+      setHasMore(rows.length === PAGE);
     } catch (err) {
-      setError('Could not load listings. Pull down to retry.');
+      if (reset) setError('Could not load listings. Pull down to retry.');
     } finally {
       setLoading(false);
       setRefreshing(false);
+      setLoadingMore(false);
     }
-  }, [activeType]);
+  }, [activeType, listings.length]);
 
   useEffect(() => {
     setLoading(true);
-    fetchListings();
-  }, [fetchListings]);
+    fetchListings(true);
+  }, [activeType]);
 
-  const onRefresh = () => { setRefreshing(true); fetchListings(); };
+  const onRefresh = () => { setRefreshing(true); fetchListings(true); };
 
   const filtered = listings.filter(l => {
     if (!searchTxt) return true;
@@ -246,6 +255,15 @@ export default function HomeScreen({ navigate, user }) {
           </View>
         )}
 
+        {/* Load more (only while browsing, not while searching) */}
+        {!loading && hasMore && !searchTxt && (
+          <TouchableOpacity style={s.loadMoreBtn} onPress={() => fetchListings(false)} disabled={loadingMore}>
+            {loadingMore
+              ? <ActivityIndicator color="#72e85c" />
+              : <Text style={s.loadMoreTxt}>Load more</Text>}
+          </TouchableOpacity>
+        )}
+
         <View style={{ height: 32 }} />
       </ScrollView>
     </SafeAreaView>
@@ -290,4 +308,6 @@ const s = StyleSheet.create({
   empty:       { alignItems: 'center', paddingTop: 60, paddingHorizontal: 40 },
   emptyTitle:  { color: '#eef2ee', fontSize: 18, fontWeight: '600', marginBottom: 8 },
   emptySub:    { color: '#7a8a7a', fontSize: 14, textAlign: 'center', lineHeight: 20 },
+  loadMoreBtn: { alignSelf: 'center', marginTop: 20, paddingHorizontal: 28, paddingVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(114,232,92,0.3)', backgroundColor: 'rgba(114,232,92,0.06)' },
+  loadMoreTxt: { color: '#72e85c', fontSize: 14, fontWeight: '600' },
 });

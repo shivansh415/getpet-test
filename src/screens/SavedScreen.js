@@ -30,8 +30,7 @@ export default function SavedScreen({ navigate, user }) {
             status, is_new, dob, photos, created_at,
             breeders (
               id, name, verified, city, city_lat, city_lng,
-              member_since, user_id,
-              users ( phone )
+              member_since, user_id
             )
           )
         `)

@@ -27,6 +27,14 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "GetPet uses your location so breeders can share their exact meeting point with buyers who unlock their contact."
+        }
+      ]
+    ]
   }
 }

@@ -253,6 +253,7 @@ export default function App() {
           <AddListingScreen
             navigate={navigate}
             user={user}
+            listing={currentParams.listing}
             onPublished={() => setDashboardRefresh(n => n + 1)}
           />
         );
