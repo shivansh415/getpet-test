@@ -126,21 +126,21 @@ export default function App() {
     let cancelled = false;
     setProfileState('loading');
     (async () => {
-      const { data, error } = await supabase
-        .from('users')
-        .select('*')
-        .eq('id', session.user.id)
-        .maybeSingle();
+      // Read the user's own full row via a SECURITY DEFINER RPC. A plain
+      // select('*') is denied because email/phone aren't column-granted to
+      // the authenticated role (PII lockdown).
+      const { data, error } = await supabase.rpc('get_my_profile');
       if (cancelled) return;
+      const row = Array.isArray(data) ? data[0] : data;
       if (error) {
         console.warn('Profile load failed:', error.message);
         setProfileState('missing');
         return;
       }
-      if (data) {
-        setProfile(data);
+      if (row) {
+        setProfile(row);
         setProfileState('ready');
-        registerPushToken(data.id);
+        registerPushToken(row.id);
       } else {
         setProfileState('missing'); // first login → onboarding creates the row
       }
@@ -163,21 +163,20 @@ export default function App() {
   const handleOnboardingComplete = async (selectedRole) => {
     const authUser = session?.user;
     if (!authUser) return;
-    const row = {
-      id:    authUser.id,
-      email: authUser.email,
-      name:  authUser.email ? authUser.email.split('@')[0] : 'Pet Lover',
-      role:  selectedRole,
-    };
-    const { data, error } = await supabase.from('users').upsert(row).select().single();
+    // Profile writes go through a SECURITY DEFINER RPC — a direct upsert is
+    // denied because email/phone aren't column-granted to the authenticated
+    // role (PII lockdown) and ON CONFLICT needs table SELECT.
+    const name = authUser.email ? authUser.email.split('@')[0] : 'Pet Lover';
+    const { data, error } = await supabase.rpc('upsert_my_profile', { p_name: name, p_role: selectedRole });
     if (error) {
       Alert.alert('Something went wrong', 'Could not save your profile. Please try again.\n\n' + error.message);
       return;
     }
-    setProfile(data);
+    setProfile(Array.isArray(data) ? data[0] : data);
     setProfileState('ready');
     setActiveTab('home');
     setScreenStack([]);
+    registerPushToken(authUser.id);
   };
 
   const handleLogout = async () => {
@@ -189,7 +188,12 @@ export default function App() {
   const handleSwitchRole = async (newRole) => {
     setProfile(p => (p ? { ...p, role: newRole } : p));
     setActiveTab('home');
-    const { error } = await supabase.from('users').update({ role: newRole }).eq('id', session.user.id);
+    const { error } = await supabase.rpc('upsert_my_profile', {
+      p_name: profile?.name || 'Pet Lover',
+      p_role: newRole,
+      p_city: profile?.city || null,
+      p_phone: profile?.phone || null,
+    });
     if (error) console.warn('Role switch failed to save:', error.message);
   };
 

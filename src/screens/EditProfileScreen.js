@@ -91,12 +91,13 @@ export default function EditProfileScreen({ navigate, user, role, onProfileUpdat
     setSaving(true);
     try {
       const normalized = phone ? normalizePhone(phone) : null;
-      const { data, error } = await supabase
-        .from('users')
-        .update({ name: name.trim(), phone: normalized, city: city.trim() || null })
-        .eq('id', user.id)
-        .select()
-        .single();
+      // Profile writes go through a SECURITY DEFINER RPC (email/phone aren't
+      // column-granted to the authenticated role). Omitting p_role keeps it.
+      const { data, error } = await supabase.rpc('upsert_my_profile', {
+        p_name:  name.trim(),
+        p_city:  city.trim() || null,
+        p_phone: normalized,
+      });
       if (error) throw error;
 
       // Keep the breeder row's public name/city in sync if one exists.
@@ -107,7 +108,7 @@ export default function EditProfileScreen({ navigate, user, role, onProfileUpdat
           .eq('user_id', user.id);
       }
 
-      onProfileUpdated?.(data);
+      onProfileUpdated?.(Array.isArray(data) ? data[0] : data);
       Alert.alert('Saved', 'Your profile has been updated.', [
         { text: 'OK', onPress: () => navigate('profile') },
       ]);
